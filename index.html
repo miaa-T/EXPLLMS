@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shared Code Editor Integration for Experimentation Chat</title>
+  <script src="https://unpkg.com/browserfs"></script>
+  <script src="https://unpkg.com/buffer@6.0.3/index.js" onload="setupBuffer()"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom-server-legacy.browser.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    // Setup Buffer when the buffer package loads
+    function setupBuffer() {
+      try {
+        // Get Buffer from the buffer package
+        const BufferLib = window.buffer?.Buffer || window.Buffer;
+        if (BufferLib) {
+          // Set as global Buffer
+          window.Buffer = BufferLib;
+          
+          // Verify all methods exist and log status
+          const hasIsBuffer = typeof BufferLib.isBuffer === 'function';
+          const hasConcat = typeof BufferLib.concat === 'function';
+          const hasAlloc = typeof BufferLib.alloc === 'function';
+          
+          console.log('Buffer setup complete:', {
+            hasIsBuffer,
+            hasConcat,
+            hasAlloc,
+            constructor: BufferLib.name
+          });
+          
+          if (!hasIsBuffer || !hasConcat || !hasAlloc) {
+            console.warn('Buffer is missing required methods, git operations may fail');
+          }
+        } else {
+          console.warn('Buffer not found after package load');
+        }
+      } catch (error) {
+        console.error('Error setting up Buffer:', error);
+      }
+    }
+    
+    // Ensure ReactDOMServer is properly exposed
+    if (typeof window !== 'undefined') {
+      // Wait for ReactDOMServer to load and set it up properly
+      function setupReactDOMServer() {
+        if (window.ReactDOMServer) {
+          // Handle nested default export
+          if (window.ReactDOMServer.default && typeof window.ReactDOMServer.default.renderToString === 'function') {
+            window.ReactDOMServer.renderToString = window.ReactDOMServer.default.renderToString;
+          }
+          
+          // Verify renderToString is available
+          if (typeof window.ReactDOMServer.renderToString === 'function') {
+            console.log('ReactDOMServer.renderToString is ready');
+          } else {
+            console.warn('ReactDOMServer.renderToString not found, trying fallback');
+            // Try to get it from ReactDOM as fallback
+            if (window.ReactDOM && window.ReactDOM.renderToString) {
+              window.ReactDOMServer = { renderToString: window.ReactDOM.renderToString };
+            }
+          }
+        } else {
+          console.warn('ReactDOMServer not loaded');
+        }
+      }
+      
+      // Try to setup immediately
+      setupReactDOMServer();
+      
+      // Also try after a short delay in case of async loading
+      setTimeout(setupReactDOMServer, 100);
+      setTimeout(setupReactDOMServer, 500);
+    }
+  </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
