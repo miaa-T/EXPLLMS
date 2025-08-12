@@ -38,6 +38,8 @@ function App() {
     proposeEdit,
     approveEdit,
     rejectEdit,
+    commentOnEdit,
+    pushEditToBranch,
     createSnapshot,
     simulateAIContribution,
     updateFileContent,
@@ -327,6 +329,10 @@ function App() {
             agents={agents}
             output={output}
             setOutput={setOutput}
+            onApproveEdit={approveEdit}
+            onRejectEdit={rejectEdit}
+            onCommentOnEdit={commentOnEdit}
+            onPushEditToBranch={pushEditToBranch}
           />
           {/* Commit & Push Panel as Modal */}
           {showCommitModal && (

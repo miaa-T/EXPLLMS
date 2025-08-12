@@ -2,6 +2,7 @@ import { cloneRepo, commitAll, pushBranch, checkoutBranch } from './gitClient';
 import { writeFile } from './fsUtils';
 import { getInitialCode } from './initialCode';
 import { cleanRepoDir } from './cleanRepoDir';
+import { ensureBufferReady } from './bufferPolyfill';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -23,6 +24,15 @@ function timeLog(label: string) {
 export async function initializeProjectWithGitHub({ repoUrl, token, author }: { repoUrl: string; token: string; author: { name: string; email: string } }) {
   const totalTimer = timeLog('Total project initialization');
   debugLog('Starting project initialization', { repoUrl, author });
+  
+  // 0. Ensure Buffer is ready before any git operations
+  try {
+    await ensureBufferReady();
+    debugLog('Buffer initialization verified');
+  } catch (bufferError) {
+    debugLog('Buffer initialization failed:', bufferError);
+    throw new Error(`Buffer initialization failed: ${bufferError}. Please refresh the page and try again.`);
+  }
   
   // 0. Clean /repo dir to ensure only initial code is present
   const cleanTimer = timeLog('Clean repo directory');

@@ -1,7 +1,8 @@
 import React, { useRef, useEffect } from 'react';
 import { Editor } from '@monaco-editor/react';
 import { CodeFile, CodeEdit, AIAgent } from '../types';
-import { Play, Save, Plus, X } from 'lucide-react';
+import { Play, Save, Plus, X, MessageSquare, GitBranch } from 'lucide-react';
+import { EditApprovalModal } from './EditApprovalModal';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -18,6 +19,10 @@ interface CodeEditorProps {
   agents: AIAgent[];
   output: string;
   setOutput: React.Dispatch<React.SetStateAction<string>>;
+  onApproveEdit?: (editId: string) => void;
+  onRejectEdit?: (editId: string) => void;
+  onCommentOnEdit?: (editId: string, comment: string) => void;
+  onPushEditToBranch?: (editId: string) => void;
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
@@ -30,10 +35,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   agents,
   output,
   setOutput,
+  onApproveEdit,
+  onRejectEdit,
+  onCommentOnEdit,
+  onPushEditToBranch,
 }) => {
   const previewRef = useRef<HTMLIFrameElement>(null);
   const editorRef = useRef<any>(null);
+  const [selectedEdit, setSelectedEdit] = React.useState<CodeEdit | null>(null);
+  const [isProcessingEdit, setIsProcessingEdit] = React.useState(false);
   const activeFile = files.find(f => f.id === activeFileId);
+
+  // Get pending edits for the active file
+  const pendingEdits = edits.filter(e => e.fileId === activeFileId && e.status === 'pending');
 
   // Debug file navigation
   useEffect(() => {
@@ -63,11 +77,94 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         'editor.foreground': '#D4D4D4',
         'editorLineNumber.foreground': '#858585',
         'editorCursor.foreground': '#AEAFAD',
+        'editor.selectionBackground': '#FFC10730',
       },
     });
     
     monaco.editor.setTheme('collaboration-theme');
     debugLog('Monaco theme configured');
+    
+    // Add decorations for pending edits
+    updateEditorDecorations();
+  };
+
+  // Update editor decorations for pending edits
+  const updateEditorDecorations = React.useCallback(() => {
+    if (!editorRef.current || !activeFile) return;
+    
+    const decorations = pendingEdits.map(edit => {
+      const agent = agents.find(a => a.id === edit.agentId);
+      return {
+        range: new (window as any).monaco.Range(
+          edit.changes.range.startLineNumber,
+          edit.changes.range.startColumn,
+          edit.changes.range.endLineNumber,
+          edit.changes.range.endColumn
+        ),
+        options: {
+          className: 'pending-edit-decoration',
+          hoverMessage: { value: `**${agent?.name}**: ${edit.reason}` },
+          minimap: { color: agent?.color || '#FFC107', position: 2 },
+          overviewRuler: { color: agent?.color || '#FFC107', position: 2 },
+          stickiness: 1,
+          inlineClassName: 'pending-edit-inline',
+        }
+      };
+    });
+    
+    editorRef.current.deltaDecorations([], decorations);
+  }, [pendingEdits, agents, activeFile]);
+
+  // Update decorations when edits change
+  React.useEffect(() => {
+    updateEditorDecorations();
+  }, [updateEditorDecorations]);
+
+  // Handle edit approval
+  const handleApproveEdit = async (edit: CodeEdit) => {
+    if (!onApproveEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onApproveEdit(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle edit rejection
+  const handleRejectEdit = async (edit: CodeEdit) => {
+    if (!onRejectEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onRejectEdit(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle edit comment
+  const handleCommentOnEdit = async (edit: CodeEdit, comment: string) => {
+    if (!onCommentOnEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onCommentOnEdit(edit.id, comment);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle push to branch
+  const handlePushToBranch = async (edit: CodeEdit) => {
+    if (!onPushEditToBranch) return;
+    setIsProcessingEdit(true);
+    try {
+      await onPushEditToBranch(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
   };
 
   const handleFileTabClick = (fileId: string) => {
@@ -307,6 +404,51 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   return (
     <div className="flex flex-col h-full max-h-screen overflow-y-auto bg-gray-900">
+      {/* Pending Edits Bar */}
+      {pendingEdits.length > 0 && (
+        <div className="bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <span className="font-medium">{pendingEdits.length} pending edit{pendingEdits.length !== 1 ? 's' : ''}</span>
+            <span>•</span>
+            <span>Click on highlighted code to review</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            {pendingEdits.map((edit, index) => {
+              const agent = agents.find(a => a.id === edit.agentId);
+              return (
+                <button
+                  key={edit.id}
+                  onClick={() => setSelectedEdit(edit)}
+                  className="flex items-center space-x-1 px-2 py-1 bg-yellow-700 hover:bg-yellow-800 rounded text-xs transition-colors"
+                >
+                  <div
+                    className="w-3 h-3 rounded-full"
+                    style={{ backgroundColor: agent?.color }}
+                  />
+                  <span>{agent?.name}</span>
+                  <MessageSquare size={12} />
+                  <GitBranch size={12} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Approval Modal */}
+      {selectedEdit && (
+        <EditApprovalModal
+          edit={selectedEdit}
+          agent={agents.find(a => a.id === selectedEdit.agentId)!}
+          onApprove={() => handleApproveEdit(selectedEdit)}
+          onReject={() => handleRejectEdit(selectedEdit)}
+          onComment={(comment) => handleCommentOnEdit(selectedEdit, comment)}
+          onPushToBranch={() => handlePushToBranch(selectedEdit)}
+          onClose={() => setSelectedEdit(null)}
+          isProcessing={isProcessingEdit}
+        />
+      )}
+
       {/* File Tabs */}
       <div className="flex items-center bg-gray-800 border-b border-gray-700">
         <div className="flex-1 flex items-center overflow-x-auto">
@@ -402,13 +544,26 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <span>File: {activeFile.name}</span>
         </div>
         <div className="flex items-center space-x-2">
-          {edits.filter(e => e.status === 'pending').length > 0 && (
+          {pendingEdits.length > 0 && (
             <span className="text-yellow-400">
-              {edits.filter(e => e.status === 'pending').length} pending changes
+              {pendingEdits.length} pending changes
             </span>
           )}
         </div>
       </div>
+
+      {/* Custom CSS for pending edit styling */}
+      <style>{`
+        .pending-edit-decoration {
+          background-color: rgba(255, 193, 7, 0.2) !important;
+          border: 1px solid rgba(255, 193, 7, 0.5) !important;
+          border-radius: 3px;
+        }
+        .pending-edit-inline {
+          background-color: rgba(255, 193, 7, 0.15) !important;
+          border-bottom: 2px solid #FFC107 !important;
+        }
+      `}</style>
     </div>
   );
 };

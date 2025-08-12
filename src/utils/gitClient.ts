@@ -4,6 +4,7 @@
 import * as git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 import { getFS } from './fsUtils';
+import { ensureBufferReady } from './bufferPolyfill';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -135,15 +136,13 @@ export async function commitAll({ message, author }: { message: string; author: 
   debugLog(`Author:`, author);
   const fs = await getFS();
   
-  // Verify Buffer is available before attempting commit
-  if (typeof Buffer === 'undefined' || typeof Buffer.concat !== 'function') {
-    const error = new Error('Buffer is not properly initialized. Please refresh the page and try again.');
-    debugLog('Buffer check failed:', {
-      bufferExists: typeof Buffer !== 'undefined',
-      hasConcat: typeof Buffer?.concat === 'function',
-      hasIsBuffer: typeof Buffer?.isBuffer === 'function'
-    });
-    throw error;
+  // Ensure Buffer is properly initialized before attempting commit
+  try {
+    await ensureBufferReady();
+    debugLog('Buffer verification passed');
+  } catch (bufferError) {
+    debugLog('Buffer initialization failed:', bufferError);
+    throw new Error(`Buffer initialization failed: ${bufferError}. Please refresh the page and try again.`);
   }
   
   try {
@@ -251,6 +250,44 @@ export async function pushBranch({ branch, token, url }: { branch: string; token
     debugLog('Push failed:', err);
     endTimer();
     throw err;
+  }
+}
+
+// Create agent branch from Orchestrator branch
+export async function createAgentBranch(agentId: string, agentRole: string): Promise<string> {
+  const branchName = `${agentRole}-${agentId}`;
+  const endTimer = timeLog(`Create agent branch ${branchName}`);
+  debugLog(`Creating agent branch: ${branchName} from Orchestrator`);
+  const fs = await getFS();
+  
+  try {
+    // Ensure we're on Orchestrator branch first
+    await checkoutBranch('Orchestrator');
+    debugLog('Checked out Orchestrator branch');
+    
+    // Create new agent branch from Orchestrator
+    await git.branch({ fs, dir: DIR, ref: branchName, checkout: true });
+    debugLog(`Successfully created and checked out agent branch: ${branchName}`);
+    
+    endTimer();
+    return branchName;
+  } catch (err) {
+    debugLog(`Agent branch creation failed for ${branchName}:`, err);
+    endTimer();
+    throw err;
+  }
+}
+
+// Get list of all branches
+export async function listBranches(): Promise<string[]> {
+  const fs = await getFS();
+  try {
+    const branches = await git.listBranches({ fs, dir: DIR });
+    debugLog('Available branches:', branches);
+    return branches;
+  } catch (err) {
+    debugLog('Error listing branches:', err);
+    return [];
   }
 }
 

@@ -1,5 +1,8 @@
 // Export a function to get the BrowserFS-backed fs instance for isomorphic-git
+import { ensureBufferReady } from './bufferPolyfill';
+
 export async function getFS() {
+  await ensureBufferReady();
   await ensureFSReady();
   return fs;
 }
@@ -25,6 +28,7 @@ function ensureFSReady() {
     debugLog('Initializing BrowserFS...');
     const BrowserFS = (window as any).BrowserFS;
     if (!BrowserFS) return reject(new Error('BrowserFS is not loaded'));
+    
     BrowserFS.configure({ fs: "IndexedDB", options: {} }, function (err: any) {
       if (err) return reject(err);
       fs = BrowserFS.BFSRequire('fs');
@@ -46,6 +50,12 @@ function ensureFSReady() {
           }),
           mkdir: (path: string, options?: any) => new Promise((resolve, reject) => {
             fs.mkdir(path, options, (err: any) => err ? reject(err) : resolve(undefined));
+          }),
+          unlink: (path: string) => new Promise((resolve, reject) => {
+            fs.unlink(path, (err: any) => err ? reject(err) : resolve(undefined));
+          }),
+          rmdir: (path: string) => new Promise((resolve, reject) => {
+            fs.rmdir(path, (err: any) => err ? reject(err) : resolve(undefined));
           }),
         };
       } else {

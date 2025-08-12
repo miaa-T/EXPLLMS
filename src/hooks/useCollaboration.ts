@@ -2,6 +2,7 @@
 import { useState, useCallback } from 'react';
 import { listFiles, readFile, writeFile } from '../utils/fsUtils';
 import { callAnthropic } from '../utils/anthropic';
+import { createAgentBranch, commitAll, pushBranch, checkoutBranch } from '../utils/gitClient';
 import { AIAgent, CodeFile, CodeEdit, ChatMessage, Task, ProjectSnapshot } from '../types';
 
 // Debug logging utility
@@ -105,6 +106,10 @@ export const useCollaboration = () => {
   const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
   const [isCollaborating, setIsCollaborating] = useState(false);
 
+  // Task queue for FIFO processing
+  const [taskQueue, setTaskQueue] = useState<Task[]>([]);
+  const [processingAgent, setProcessingAgent] = useState<string | null>(null);
+
   const activeFile = files.find(f => f.id === activeFileId);
 
   const addMessage = useCallback((message: Omit<ChatMessage, 'id' | 'timestamp'>) => {
@@ -147,13 +152,32 @@ export const useCollaboration = () => {
       if (file.id === edit.fileId) {
         const lines = file.content.split('\n');
         const { range, text } = edit.changes;
-        // Simple text replacement (in a real implementation, use Monaco's edit operations)
-        lines.splice(
-          range.startLineNumber - 1,
-          range.endLineNumber - range.startLineNumber + 1,
-          ...text.split('\n')
-        );
-        return { ...file, content: lines.join('\n') };
+        
+        // Insert the new text at the specified range
+        if (range.startLineNumber === range.endLineNumber && range.startColumn === range.endColumn) {
+          // Insert at position
+          const lineIndex = range.startLineNumber - 1;
+          const line = lines[lineIndex] || '';
+          const before = line.substring(0, range.startColumn - 1);
+          const after = line.substring(range.startColumn - 1);
+          lines[lineIndex] = before + text + after;
+        } else {
+          // Replace range
+          lines.splice(
+            range.startLineNumber - 1,
+            range.endLineNumber - range.startLineNumber + 1,
+            ...text.split('\n')
+          );
+        }
+        
+        const newContent = lines.join('\n');
+        
+        // Write to filesystem
+        writeFile(file.path, newContent).catch(err => {
+          debugLog(`Failed to write approved edit to filesystem: ${file.path}`, err);
+        });
+        
+        return { ...file, content: newContent };
       }
       return file;
     }));
@@ -167,17 +191,35 @@ export const useCollaboration = () => {
       return task;
     }));
 
+    // Process next task in queue for this agent
+    processNextTaskForAgent(edit.agentId);
+
     addMessage({
       agentId: 'user',
       content: 'Code change approved and applied.',
       type: 'message',
     });
-  }, [edits, addMessage]);
+  }, [edits, addMessage, files]);
 
   const rejectEdit = useCallback((editId: string) => {
+    const edit = edits.find(e => e.id === editId);
+    
     setEdits(prev => prev.map(e => 
       e.id === editId ? { ...e, status: 'rejected' as const } : e
     ));
+
+    // Mark related task as blocked
+    if (edit) {
+      setTasks(prev => prev.map(task => {
+        if (task.status === 'in-progress' && task.assignedTo === edit.agentId) {
+          return { ...task, status: 'blocked' };
+        }
+        return task;
+      }));
+      
+      // Process next task in queue for this agent
+      processNextTaskForAgent(edit.agentId);
+    }
 
     addMessage({
       agentId: 'user',
@@ -185,6 +227,111 @@ export const useCollaboration = () => {
       type: 'message',
     });
   }, [addMessage]);
+
+  // Add comment to edit
+  const commentOnEdit = useCallback((editId: string, comment: string) => {
+    addMessage({
+      agentId: 'user',
+      content: `Comment on code suggestion: ${comment}`,
+      type: 'message',
+      linkedEditId: editId,
+    });
+  }, [addMessage]);
+
+  // Push edit to agent branch
+  const pushEditToBranch = useCallback(async (editId: string) => {
+    const edit = edits.find(e => e.id === editId);
+    if (!edit) return;
+
+    const agent = agents.find(a => a.id === edit.agentId);
+    if (!agent) return;
+
+    try {
+      // Create agent branch if it doesn't exist
+      const branchName = await createAgentBranch(edit.agentId, agent.role);
+      
+      // Apply the edit to the file temporarily for the branch
+      const file = files.find(f => f.id === edit.fileId);
+      if (!file) return;
+      
+      const lines = file.content.split('\n');
+      const { range, text } = edit.changes;
+      
+      if (range.startLineNumber === range.endLineNumber && range.startColumn === range.endColumn) {
+        // Insert at position
+        const lineIndex = range.startLineNumber - 1;
+        const line = lines[lineIndex] || '';
+        const before = line.substring(0, range.startColumn - 1);
+        const after = line.substring(range.startColumn - 1);
+        lines[lineIndex] = before + text + after;
+      } else {
+        // Replace range
+        lines.splice(
+          range.startLineNumber - 1,
+          range.endLineNumber - range.startLineNumber + 1,
+          ...text.split('\n')
+        );
+      }
+      
+      const newContent = lines.join('\n');
+      
+      // Write to filesystem
+      await writeFile(file.path, newContent);
+      
+      // Commit and push to agent branch
+      const author = { name: agent.name, email: `${agent.id}@agents.local` };
+      await commitAll({ message: `${agent.role}: ${edit.reason}`, author });
+      
+      // Push to remote (if configured)
+      try {
+        const token = localStorage.getItem('githubToken');
+        const repoUrl = localStorage.getItem('repoUrl');
+        if (token && repoUrl) {
+          await pushBranch({ branch: branchName, token, url: repoUrl });
+        }
+      } catch (pushError) {
+        debugLog('Push to remote failed (continuing anyway):', pushError);
+      }
+      
+      // Switch back to Orchestrator branch
+      await checkoutBranch('Orchestrator');
+      
+      // Restore original file content
+      await writeFile(file.path, file.content);
+      
+      addMessage({
+        agentId: 'orchestrator',
+        content: `Code suggestion pushed to branch: ${branchName}`,
+        type: 'message',
+      });
+      
+    } catch (error) {
+      debugLog('Push to branch failed:', error);
+      addMessage({
+        agentId: 'orchestrator',
+        content: `Failed to push to agent branch: ${error}`,
+        type: 'message',
+      });
+    }
+  }, [edits, agents, files, addMessage]);
+
+  // Process next task for agent (FIFO)
+  const processNextTaskForAgent = useCallback((agentId: string) => {
+    setTaskQueue(prev => {
+      const agentTasks = prev.filter(t => t.assignedTo === agentId && t.status === 'pending');
+      if (agentTasks.length > 0) {
+        const nextTask = agentTasks[0];
+        // Mark task as in-progress
+        setTasks(tasksPrev => tasksPrev.map(t => 
+          t.id === nextTask.id ? { ...t, status: 'in-progress' } : t
+        ));
+        // Trigger AI contribution
+        simulateAIContribution(agentId, nextTask.title + (nextTask.description ? ': ' + nextTask.description : ''));
+        return prev.filter(t => t.id !== nextTask.id);
+      }
+      return prev;
+    });
+  }, []);
 
   const createSnapshot = useCallback((name: string, description: string) => {
     const snapshot: ProjectSnapshot = {
@@ -309,17 +456,24 @@ export const useCollaboration = () => {
       createdAt: new Date(),
       status: 'pending',
     };
+    
     setTasks(prev => [...prev, newTask]);
+    
+    // Add to task queue for FIFO processing
+    setTaskQueue(prev => [...prev, newTask]);
+    
     addMessage({
       agentId: 'orchestrator',
       content: `Task assigned to ${agents.find((a: AIAgent) => a.id === task.assignedTo)?.name}: ${task.title}`,
       type: 'task-assignment',
     });
-    // Immediately trigger agent to work on the task
-    setTasks(prev => prev.map((t: Task) => t.id === newTask.id ? { ...t, status: 'in-progress' } : t));
-    await simulateAIContribution(task.assignedTo, task.title + (task.description ? (': ' + task.description) : ''));
-    // After agent proposes edit, keep as in-progress until approved
-  }, [addMessage, agents, simulateAIContribution]);
+    
+    // Process task if agent is not busy
+    if (processingAgent !== task.assignedTo) {
+      setProcessingAgent(task.assignedTo);
+      processNextTaskForAgent(task.assignedTo);
+    }
+  }, [addMessage, agents, processingAgent, processNextTaskForAgent]);
 
   // Set active file with proper validation
   const setActiveFileIdSafe = useCallback((fileId: string) => {
@@ -358,6 +512,8 @@ export const useCollaboration = () => {
     updateFileContent,
     addFile,
     createTask,
+    commentOnEdit,
+    pushEditToBranch,
     loadFilesFromFS, // expose for use after repo/branch setup
   };
 };
