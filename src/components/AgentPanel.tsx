@@ -218,9 +218,22 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   <p className="text-sm text-gray-600 mb-2">{task.description}</p>
                 )}
                 
-                <div className="flex items-center justify-between text-xs text-gray-500">
-                  <span>{assignedAgent?.name}</span>
-                  <span className="capitalize">{task.status}</span>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2 text-xs text-gray-500">
+                    <span>{assignedAgent?.name}</span>
+                    <span className="capitalize">{task.status}</span>
+                  </div>
+                  
+                  {task.status === 'pending' && (
+                    <button
+                      onClick={() => onSimulateContribution(task.assignedTo, task.title + (task.description ? ': ' + task.description : ''))}
+                      disabled={isCollaborating}
+                      className="p-1 text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
+                      title="Start task"
+                    >
+                      <Play size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             );

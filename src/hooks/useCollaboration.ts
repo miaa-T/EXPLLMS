@@ -355,12 +355,26 @@ export const useCollaboration = () => {
   const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string) => {
     const agent = agents.find(a => a.id === agentId);
     if (!agent || !activeFile) return;
+    
+    // Find the most recent pending task for this agent if no specific task description provided
+    let actualTaskDescription = taskDescription;
+    if (taskDescription === 'Implement assigned functionality') {
+      const pendingTask = tasks.find(t => t.assignedTo === agentId && t.status === 'pending');
+      if (pendingTask) {
+        actualTaskDescription = pendingTask.title + (pendingTask.description ? ': ' + pendingTask.description : '');
+        // Mark task as in-progress
+        setTasks(prev => prev.map(t => 
+          t.id === pendingTask.id ? { ...t, status: 'in-progress' } : t
+        ));
+      }
+    }
+    
     setIsCollaborating(true);
 
     // Build a context-rich message array for /api/chat
     const userMessage = {
       sender: 'user',
-      content: `You are a ${agent.name} (${agent.role}).\n\nYour assigned task: ${taskDescription}\n\nCurrent file: ${activeFile.name}\nFile path: ${activeFile.path}\nCurrent file content:\n${activeFile.content}\n\nProject files:\n${files.map(f => f.path).join(', ')}\n\nIf you need to add or modify code, provide only the code to insert, and a short reason.`
+      content: `You are a ${agent.name} (${agent.role}).\n\nYour assigned task: ${actualTaskDescription}\n\nCurrent file: ${activeFile.name}\nFile path: ${activeFile.path}\nCurrent file content:\n${activeFile.content}\n\nProject files:\n${files.map(f => f.path).join(', ')}\n\nIf you need to add or modify code, provide only the code to insert, and a short reason.`
     };
     const config = {
       apiKey: localStorage.getItem('llmApiKey') || '',
@@ -407,9 +421,17 @@ export const useCollaboration = () => {
         content: `Error generating code: ${(err as Error).message}`,
         type: 'message',
       });
+      
+      // Mark task as blocked if it failed
+      const failedTask = tasks.find(t => t.assignedTo === agentId && t.status === 'in-progress');
+      if (failedTask) {
+        setTasks(prev => prev.map(t => 
+          t.id === failedTask.id ? { ...t, status: 'blocked' } : t
+        ));
+      }
     }
     setIsCollaborating(false);
-  }, [agents, activeFile, files, proposeEdit, addMessage]);
+  }, [agents, activeFile, files, proposeEdit, addMessage, tasks]);
 
   const updateFileContent = useCallback(async (fileId: string, content: string) => {
     debugLog(`Updating file content: ${fileId}`);
