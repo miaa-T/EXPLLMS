@@ -352,30 +352,87 @@ export const useCollaboration = () => {
   }, [files, addMessage]);
 
   // Only one definition of simulateAIContribution, after proposeEdit
-  const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string) => {
+  const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string, taskId?: string) => {
     const agent = agents.find(a => a.id === agentId);
     if (!agent || !activeFile) return;
     
-    // Find the most recent pending task for this agent if no specific task description provided
+    // Enhancement 2 & 3: Improved task handling and code enhancement
+    let targetTask = null;
     let actualTaskDescription = taskDescription;
-    if (taskDescription === 'Implement assigned functionality') {
-      const pendingTask = tasks.find(t => t.assignedTo === agentId && t.status === 'pending');
-      if (pendingTask) {
-        actualTaskDescription = pendingTask.title + (pendingTask.description ? ': ' + pendingTask.description : '');
-        // Mark task as in-progress
-        setTasks(prev => prev.map(t => 
-          t.id === pendingTask.id ? { ...t, status: 'in-progress' } : t
-        ));
-      }
+    
+    // Find the specific task
+    if (taskId) {
+      targetTask = tasks.find(t => t.id === taskId);
+    } else if (taskDescription === 'Implement assigned functionality') {
+      // Fallback: find first pending task for this agent
+      targetTask = tasks.find(t => t.assignedTo === agentId && t.status === 'pending');
+    } else {
+      // Find task by matching description
+      targetTask = tasks.find(t => 
+        t.assignedTo === agentId && 
+        t.status === 'pending' && 
+        (taskDescription.includes(t.title) || taskDescription === t.title)
+      );
+    }
+    
+    if (targetTask) {
+      actualTaskDescription = targetTask.title + (targetTask.description ? ': ' + targetTask.description : '');
+      console.log(`[Collaboration] Starting task: ${targetTask.title} for agent: ${agent.name}`);
+      // Mark task as in-progress
+      setTasks(prev => prev.map(t => 
+        t.id === targetTask.id ? { ...t, status: 'in-progress' } : t
+      ));
     }
     
     setIsCollaborating(true);
 
-    // Build a context-rich message array for /api/chat
+    // Enhancement 2: Build context-rich message with existing code analysis
+    // Enhancement 3: Include task context and requirements
+    const contextMessage = `You are a ${agent.name} (${agent.role}).
+
+Your assigned task: ${actualTaskDescription}
+
+Current file: ${activeFile.name}
+File path: ${activeFile.path}
+Current file content:
+${activeFile.content}
+
+Project files: ${files.map(f => f.path).join(', ')}
+Available files context: ${files.map(f => `${f.name} (${f.language})`).join(', ')}
+
+CONTEXT: You are working on an existing codebase. Your goal is to ENHANCE and IMPROVE the existing code, not replace it entirely.
+
+ANALYSIS INSTRUCTIONS:
+1. Analyze the current code structure and functionality
+2. Identify areas for improvement based on your role (${agent.role})
+3. Suggest enhancements that build upon existing code
+4. Preserve existing functionality while adding improvements
+5. Consider the overall project architecture and file relationships
+
+IMPORTANT INSTRUCTIONS:
+1. Provide code that ENHANCES the existing functionality
+2. Use // for single-line comments (NOT ''' or /* */)
+3. Use /* */ for multi-line comments if needed
+4. Build upon existing code rather than replacing it
+5. Provide a brief reason for the change
+
+Format your response as:
+\`\`\`javascript
+// Your code here with // comments
+\`\`\`
+
+Reason: Brief explanation of the enhancement
+
+ROLE-SPECIFIC FOCUS:
+${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structure, styling, and user interactions' :
+  agent.role === 'backend' ? '- Focus on API design, data handling, performance, and server-side logic' :
+  agent.role === 'architect' ? '- Focus on code structure, design patterns, modularity, and scalability' : '- Focus on testing, error handling, edge cases, and code quality'}`;
+
     const userMessage = {
       sender: 'user',
-      content: `You are a ${agent.name} (${agent.role}).\n\nYour assigned task: ${actualTaskDescription}\n\nCurrent file: ${activeFile.name}\nFile path: ${activeFile.path}\nCurrent file content:\n${activeFile.content}\n\nProject files:\n${files.map(f => f.path).join(', ')}\n\nIf you need to add or modify code, provide only the code to insert, and a short reason.`
+      content: contextMessage
     };
+    
     const config = {
       apiKey: localStorage.getItem('llmApiKey') || '',
       provider: localStorage.getItem('llmProvider') || 'anthropic',
@@ -383,6 +440,7 @@ export const useCollaboration = () => {
 
     try {
       const result = await callAnthropic({ messages: [userMessage], config });
+      console.log(`[Collaboration] AI response received for ${agent.name}:`, result);
       // Try to split code and reason if possible
       let codeChanges = '';
       let reason = 'AI-generated code change';
@@ -399,7 +457,17 @@ export const useCollaboration = () => {
       if (match) {
         codeChanges = match[1].trim();
         reason = match[2].trim();
+      } else {
+        // Try alternative format
+        const altMatch = codeChanges.match(/```[\w]*\n([\s\S]*?)```/);
+        if (altMatch) {
+          codeChanges = altMatch[1].trim();
+          reason = `${agent.role} implementation for: ${actualTaskDescription}`;
+        }
       }
+      
+      // Clean up any ''' comments and replace with //
+      codeChanges = codeChanges.replace(/'''/g, '//');
 
       proposeEdit({
         agentId,
@@ -416,6 +484,7 @@ export const useCollaboration = () => {
         reason,
       });
     } catch (err) {
+      console.error(`[Collaboration] Error generating code for ${agent.name}:`, err);
       addMessage({
         agentId: 'orchestrator',
         content: `Error generating code: ${(err as Error).message}`,
@@ -423,10 +492,9 @@ export const useCollaboration = () => {
       });
       
       // Mark task as blocked if it failed
-      const failedTask = tasks.find(t => t.assignedTo === agentId && t.status === 'in-progress');
-      if (failedTask) {
+      if (targetTask) {
         setTasks(prev => prev.map(t => 
-          t.id === failedTask.id ? { ...t, status: 'blocked' } : t
+          t.id === targetTask.id ? { ...t, status: 'blocked' } : t
         ));
       }
     }
@@ -471,18 +539,20 @@ export const useCollaboration = () => {
   }, []);
 
   // Correct createTask definition after simulateAIContribution, inside useCollaboration
-  const createTask = useCallback(async (task: Omit<Task, 'id' | 'createdAt'>) => {
+  const createTask = useCallback(async (task: Omit<Task, 'id' | 'createdAt'>, autoStart = false) => {
     const newTask: Task = {
       ...task,
       id: Date.now().toString(),
       createdAt: new Date(),
-      status: 'pending',
+      status: task.status || 'pending', // Use provided status or default to pending
     };
     
     setTasks(prev => [...prev, newTask]);
     
-    // Add to task queue for FIFO processing
-    setTaskQueue(prev => [...prev, newTask]);
+    // Only add to task queue if it's pending and autoStart is true
+    if (newTask.status === 'pending' && autoStart) {
+      setTaskQueue(prev => [...prev, newTask]);
+    }
     
     addMessage({
       agentId: 'orchestrator',
@@ -490,10 +560,13 @@ export const useCollaboration = () => {
       type: 'task-assignment',
     });
     
-    // Process task if agent is not busy
-    if (processingAgent !== task.assignedTo) {
+    // Only auto-start if explicitly requested and task is pending
+    if (autoStart && newTask.status === 'pending' && processingAgent !== task.assignedTo) {
       setProcessingAgent(task.assignedTo);
-      processNextTaskForAgent(task.assignedTo);
+      // Start the specific task immediately
+      setTimeout(() => {
+        simulateAIContribution(task.assignedTo, newTask.title + (newTask.description ? ': ' + newTask.description : ''), newTask.id);
+      }, 100);
     }
   }, [addMessage, agents, processingAgent, processNextTaskForAgent]);
 

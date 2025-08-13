@@ -6,7 +6,7 @@ interface AgentPanelProps {
   agents: AIAgent[];
   tasks: Task[];
   onCreateTask: (task: Omit<Task, 'id' | 'createdAt'>) => void;
-  onSimulateContribution: (agentId: string, taskDescription: string) => void;
+  onSimulateContribution: (agentId: string, taskDescription: string, taskId?: string) => void;
   isCollaborating: boolean;
   onOpenVersionControl?: (agentId: string) => void;
 }
@@ -109,10 +109,10 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   </button>
                 )}
                 <button
-                  onClick={() => onSimulateContribution(agent.id, 'Implement assigned functionality')}
+                  onClick={() => onSimulateContribution(agent.id, 'Enhance and improve existing code based on role expertise')}
                   disabled={isCollaborating || agent.id === 'orchestrator'}
                   className="p-1 text-gray-400 hover:text-gray-600 disabled:opacity-50 transition-colors"
-                  title="Request contribution"
+                  title={`Request ${agent.role} improvements`}
                 >
                   <Play size={16} />
                 </button>
@@ -226,13 +226,19 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   
                   {task.status === 'pending' && (
                     <button
-                      onClick={() => onSimulateContribution(task.assignedTo, task.title + (task.description ? ': ' + task.description : ''))}
+                      onClick={() => onSimulateContribution(task.assignedTo, task.title + (task.description ? ': ' + task.description : ''), task.id)}
                       disabled={isCollaborating}
                       className="p-1 text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
                       title="Start task"
                     >
                       <Play size={14} />
                     </button>
+                  )}
+                  
+                  {task.status === 'in-progress' && (
+                    <div className="p-1 text-blue-500" title="Task in progress">
+                      <Clock size={14} className="animate-spin" />
+                    </div>
                   )}
                 </div>
               </div>

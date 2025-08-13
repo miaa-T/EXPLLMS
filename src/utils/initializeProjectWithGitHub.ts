@@ -25,13 +25,20 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
   const totalTimer = timeLog('Total project initialization');
   debugLog('Starting project initialization', { repoUrl, author });
   
-  // 0. Ensure Buffer is ready before any git operations
+  // Enhancement 1: Enhanced Buffer initialization with comprehensive validation
   try {
     await ensureBufferReady();
     debugLog('Buffer initialization verified');
+    
+    // Additional validation
+    const Buffer = (window as any).Buffer;
+    if (!Buffer || typeof Buffer.isBuffer !== 'function') {
+      throw new Error('Buffer validation failed - missing required methods');
+    }
+    debugLog('Buffer methods validation successful');
   } catch (bufferError) {
     debugLog('Buffer initialization failed:', bufferError);
-    throw new Error(`Buffer initialization failed: ${bufferError}. Please refresh the page and try again.`);
+    throw new Error(`Repository initialization failed due to Buffer issues: ${bufferError}. Please refresh the page and ensure you have a stable internet connection.`);
   }
   
   // 0. Clean /repo dir to ensure only initial code is present
@@ -89,13 +96,22 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
   
   // 4. Commit all files to Orchestrator branch
   debugLog('Committing initial code to Orchestrator branch...');
-  const commitSha = await commitAll({ message: 'Initial project scaffold for multi-agent collaboration', author });
+  const commitSha = await commitAll({ 
+    message: 'Initial project scaffold for multi-agent collaboration', 
+    author,
+    agentId: 'orchestrator'
+  });
   debugLog('Commit created with SHA:', commitSha);
 
   // 5. Push Orchestrator branch to remote
   debugLog('Pushing Orchestrator branch to remote...');
   try {
-    await pushBranch({ branch: 'Orchestrator', token, url: repoUrl });
+    await pushBranch({ 
+      branch: 'Orchestrator', 
+      token, 
+      url: repoUrl,
+      agentId: 'orchestrator'
+    });
     debugLog('Successfully pushed Orchestrator branch');
   } catch (pushError: any) {
     debugLog('Push failed, this might be expected for first push:', pushError);

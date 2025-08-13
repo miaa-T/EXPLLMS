@@ -43,6 +43,7 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
     debugLog('Starting commit process', { agentBranch, author, owner, repo });
     
     try {
+      // Enhancement 4: Enhanced error handling for commit operations
       if (owner && repo) {
         debugLog('Ensuring agent branch exists...');
         await ensureAgentBranch({ token, owner, repo, agentBranch });
@@ -53,7 +54,10 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       debugLog('Checking out branch...');
       await checkoutBranch(agentBranch);
       debugLog('Branch checked out, creating commit...');
-      await commitAll({ message: commitMsg, author });
+      
+      // Extract agent ID from branch name for proper agent branch handling
+      const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
+      await commitAll({ message: commitMsg, author, agentId });
       debugLog('Commit created successfully');
       setStatus('Committed!');
       setShowSuccess(true);
@@ -62,7 +66,12 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       }
     } catch (err: any) {
       debugLog('Commit failed:', err);
-      setStatus('Error: ' + (err.message || String(err)));
+      // Enhancement 1: Better error messages for buffer issues
+      if (err.message && err.message.includes('Buffer')) {
+        setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
+      } else {
+        setStatus('Error: ' + (err.message || String(err)));
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -86,13 +95,21 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       setStatus('Pushing...');
       debugLog('Starting push to GitHub...');
       const pushUrl = repoUrl || (owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined);
-      await pushBranch({ branch: agentBranch, token, url: pushUrl });
+      
+      // Extract agent ID for proper push handling
+      const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
+      await pushBranch({ branch: agentBranch, token, url: pushUrl, agentId });
       debugLog('Push completed successfully');
       setStatus('Pushed to GitHub!');
       setShowSuccess(true);
     } catch (err: any) {
       debugLog('Push failed:', err);
-      setStatus('Error: ' + (err.message || String(err)));
+      // Enhancement 1: Better error messages for buffer issues
+      if (err.message && err.message.includes('Buffer')) {
+        setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
+      } else {
+        setStatus('Error: ' + (err.message || String(err)));
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -116,13 +133,16 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       setStatus('Committing...');
       debugLog('Checking out branch and committing...');
       await checkoutBranch(agentBranch);
-      await commitAll({ message: commitMsg, author });
+      
+      // Extract agent ID for proper handling
+      const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
+      await commitAll({ message: commitMsg, author, agentId });
       debugLog('Commit successful, starting push...');
       
       // Then push
       setStatus('Pushing to GitHub...');
       const pushUrl = repoUrl || (owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined);
-      await pushBranch({ branch: agentBranch, token, url: pushUrl });
+      await pushBranch({ branch: agentBranch, token, url: pushUrl, agentId });
       debugLog('Push successful');
       
       setStatus('Committed and pushed successfully!');
@@ -132,7 +152,12 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       }
     } catch (err: any) {
       debugLog('Commit and push failed:', err);
-      setStatus('Error: ' + (err.message || String(err)));
+      // Enhancement 1: Better error messages
+      if (err.message && err.message.includes('Buffer')) {
+        setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
+      } else {
+        setStatus('Error: ' + (err.message || String(err)));
+      }
     } finally {
       setIsProcessing(false);
     }

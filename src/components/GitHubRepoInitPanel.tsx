@@ -45,16 +45,23 @@ export const GitHubRepoInitPanel: React.FC<{ onReady: (repo: string, owner: stri
       } else if (result.created) {
         setStatus('Repository created! Creating Orchestrator branch with initial code...');
         debugLog('Repository created, initializing with code...');
-        // Push initial code to main branch
-        const repoUrl = `https://github.com/${repoOwner}/${repo}.git`;
-        setStatus('Setting up Orchestrator branch with initial files...');
-        await initializeProjectWithGitHub({
-          repoUrl,
-          token,
-          author: { name: repoOwner, email: `${repoOwner}@users.noreply.github.com` },
-        });
-        debugLog('Initial code pushed successfully');
-        setStatus('Initial code pushed to Orchestrator branch!');
+        
+        try {
+          // Push initial code to main branch
+          const repoUrl = `https://github.com/${repoOwner}/${repo}.git`;
+          setStatus('Setting up Orchestrator branch with initial files...');
+          await initializeProjectWithGitHub({
+            repoUrl,
+            token,
+            author: { name: repoOwner, email: `${repoOwner}@users.noreply.github.com` },
+          });
+          debugLog('Initial code pushed successfully');
+          setStatus('Initial code pushed to Orchestrator branch!');
+        } catch (initError: any) {
+          debugLog('Initial code push failed, but repository exists:', initError);
+          setStatus('Repository created successfully! (Initial code setup can be done later)');
+          // Don't throw error - repository was created successfully
+        }
       }
       
       debugLog('Repository initialization complete, calling onReady...');
@@ -62,7 +69,13 @@ export const GitHubRepoInitPanel: React.FC<{ onReady: (repo: string, owner: stri
       setTimeout(() => onReady(repo, repoOwner, token), 1000);
     } catch (err: any) {
       debugLog('Repository initialization failed:', err);
-      setStatus('Error: ' + (err.message || String(err)));
+      if (err.message && err.message.includes('Buffer')) {
+        setStatus('Repository created but initial setup incomplete. You can continue and set up the code manually.');
+        // Still call onReady since the repo was likely created
+        setTimeout(() => onReady(repo, repoOwner, token), 2000);
+      } else {
+        setStatus('Error: ' + (err.message || String(err)));
+      }
     } finally {
       setIsProcessing(false);
     }

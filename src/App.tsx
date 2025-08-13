@@ -205,7 +205,7 @@ function App() {
       type: 'message',
     });
 
-    // Try to extract task assignment from user input
+    // Enhancement 3: Enhanced task assignment extraction
     try {
       const config = {
         apiKey: llmConfig.apiKey,
@@ -220,7 +220,7 @@ function App() {
           description: result.description || '',
           priority: 'medium',
           status: 'pending',
-        });
+        }, false); // Don't auto-start, let user manually trigger
         addMessage({
           agentId: 'orchestrator',
           content: `Task "${result.title}" assigned to ${agents.find(a => a.id === result.assignedTo)?.name || result.assignedTo}.`,

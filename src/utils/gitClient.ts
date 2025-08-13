@@ -130,22 +130,45 @@ export async function checkoutBranch(branch: string) {
 }
 
 // Commit changes
-export async function commitAll({ message, author }: { message: string; author: { name: string; email: string } }) {
+export async function commitAll({ message, author, agentId }: { message: string; author: { name: string; email: string }; agentId?: string }) {
   const endTimer = timeLog(`Commit: ${message}`);
   debugLog(`Starting commit with message: "${message}"`);
   debugLog(`Author:`, author);
+  if (agentId) debugLog(`Agent ID: ${agentId}`);
   const fs = await getFS();
   
-  // Ensure Buffer is properly initialized before attempting commit
+  // Enhancement 1 & 4: Enhanced Buffer initialization with comprehensive error handling
   try {
     await ensureBufferReady();
     debugLog('Buffer verification passed');
+    
+    // Additional validation to ensure all required methods are available
+    const Buffer = (window as any).Buffer;
+    if (!Buffer || typeof Buffer.isBuffer !== 'function' || typeof Buffer.concat !== 'function') {
+      throw new Error('Buffer methods validation failed after initialization');
+    }
+    debugLog('Buffer methods validation successful');
   } catch (bufferError) {
     debugLog('Buffer initialization failed:', bufferError);
-    throw new Error(`Buffer initialization failed: ${bufferError}. Please refresh the page and try again.`);
+    throw new Error(`Buffer initialization failed: ${bufferError}. This may be due to network issues or browser compatibility. Please refresh the page and try again.`);
   }
   
   try {
+    // Enhancement 4: Create agent branch if this is an agent commit
+    if (agentId && agentId !== 'orchestrator') {
+      const currentBranch = await getCurrentBranch();
+      const expectedAgentBranch = `${agentId}-branch`;
+      
+      if (currentBranch !== expectedAgentBranch) {
+        debugLog(`Creating/switching to agent branch: ${expectedAgentBranch}`);
+        try {
+          await createAgentBranch(agentId, agentId);
+        } catch (branchError) {
+          debugLog('Agent branch creation failed, continuing with current branch:', branchError);
+        }
+      }
+    }
+    
     debugLog('Adding all files to staging...');
     const addTimer = timeLog('Add files to staging');
     await git.add({ fs, dir: DIR, filepath: '.' });
@@ -167,10 +190,21 @@ export async function commitAll({ message, author }: { message: string; author: 
 }
 
 // Push branch
-export async function pushBranch({ branch, token, url }: { branch: string; token: string; url?: string }) {
+export async function pushBranch({ branch, token, url, agentId }: { branch: string; token: string; url?: string; agentId?: string }) {
   const endTimer = timeLog(`Push branch ${branch}`);
   debugLog(`Starting push for branch: ${branch}`);
+  if (agentId) debugLog(`Agent ID: ${agentId}`);
   const fs = await getFS();
+  
+  // Enhancement 4: Enhanced Buffer check for push operations
+  try {
+    await ensureBufferReady();
+    debugLog('Buffer ready for push operation');
+  } catch (bufferError) {
+    debugLog('Buffer initialization failed for push:', bufferError);
+    throw new Error(`Push failed due to Buffer initialization: ${bufferError}`);
+  }
+  
   try {
     // Ensure we have remotes configured
     const remotes = await git.listRemotes({ fs, dir: DIR });
@@ -255,18 +289,40 @@ export async function pushBranch({ branch, token, url }: { branch: string; token
 
 // Create agent branch from Orchestrator branch
 export async function createAgentBranch(agentId: string, agentRole: string): Promise<string> {
-  const branchName = `${agentRole}-${agentId}`;
+  // Enhancement 4: Improved branch naming convention
+  const branchName = agentId === agentRole ? `${agentId}-branch` : `${agentRole}-${agentId}`;
   const endTimer = timeLog(`Create agent branch ${branchName}`);
   debugLog(`Creating agent branch: ${branchName} from Orchestrator`);
   const fs = await getFS();
   
   try {
-    // Ensure we're on Orchestrator branch first
-    await checkoutBranch('Orchestrator');
-    debugLog('Checked out Orchestrator branch');
+    // Enhanced Buffer check before branch operations
+    await ensureBufferReady();
     
-    // Create new agent branch from Orchestrator
-    await git.branch({ fs, dir: DIR, ref: branchName, checkout: true });
+    // Ensure we're on Orchestrator branch first
+    try {
+      await checkoutBranch('Orchestrator');
+      debugLog('Checked out Orchestrator branch');
+    } catch (checkoutError) {
+      debugLog('Failed to checkout Orchestrator, trying main:', checkoutError);
+      try {
+        await checkoutBranch('main');
+        debugLog('Checked out main branch as fallback');
+      } catch (mainError) {
+        debugLog('Failed to checkout main, continuing with current branch:', mainError);
+      }
+    }
+    
+    // Check if branch already exists
+    const branches = await git.listBranches({ fs, dir: DIR });
+    if (branches.includes(branchName)) {
+      debugLog(`Branch ${branchName} already exists, checking out...`);
+      await git.checkout({ fs, dir: DIR, ref: branchName });
+    } else {
+      debugLog(`Creating new branch ${branchName}...`);
+      await git.branch({ fs, dir: DIR, ref: branchName, checkout: true });
+    }
+    
     debugLog(`Successfully created and checked out agent branch: ${branchName}`);
     
     endTimer();
