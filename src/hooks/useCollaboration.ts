@@ -353,8 +353,25 @@ export const useCollaboration = () => {
 
   // Only one definition of simulateAIContribution, after proposeEdit
   const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string, taskId?: string) => {
+    console.log('[useCollaboration] simulateAIContribution called with:', {
+      agentId,
+      taskDescription,
+      taskId,
+      activeFile: activeFile?.name,
+      filesCount: files.length
+    });
+    
     const agent = agents.find(a => a.id === agentId);
-    if (!agent || !activeFile) return;
+    if (!agent || !activeFile) {
+      console.log('[useCollaboration] Early return - missing agent or activeFile:', {
+        agentFound: !!agent,
+        activeFileFound: !!activeFile,
+        agentId,
+        activeFileId,
+        availableAgents: agents.map(a => ({ id: a.id, name: a.name }))
+      });
+      return;
+    }
     
     // Enhancement 2 & 3: Improved task handling and code enhancement
     let targetTask = null;
@@ -363,9 +380,18 @@ export const useCollaboration = () => {
     // Find the specific task
     if (taskId) {
       targetTask = tasks.find(t => t.id === taskId);
+      console.log('[useCollaboration] Looking for task by ID:', {
+        taskId,
+        taskFound: !!targetTask,
+        allTasks: tasks.map(t => ({ id: t.id, title: t.title, status: t.status }))
+      });
     } else if (taskDescription === 'Implement assigned functionality') {
       // Fallback: find first pending task for this agent
       targetTask = tasks.find(t => t.assignedTo === agentId && t.status === 'pending');
+      console.log('[useCollaboration] Looking for pending task for agent:', {
+        agentId,
+        taskFound: !!targetTask
+      });
     } else {
       // Find task by matching description
       targetTask = tasks.find(t => 
@@ -373,17 +399,30 @@ export const useCollaboration = () => {
         t.status === 'pending' && 
         (taskDescription.includes(t.title) || taskDescription === t.title)
       );
+      console.log('[useCollaboration] Looking for task by description match:', {
+        taskDescription,
+        agentId,
+        taskFound: !!targetTask
+      });
     }
     
     if (targetTask) {
       actualTaskDescription = targetTask.title + (targetTask.description ? ': ' + targetTask.description : '');
-      console.log(`[Collaboration] Starting task: ${targetTask.title} for agent: ${agent.name}`);
+      console.log('[useCollaboration] Starting task:', {
+        taskId: targetTask.id,
+        taskTitle: targetTask.title,
+        agentName: agent.name,
+        currentStatus: targetTask.status
+      });
       // Mark task as in-progress
       setTasks(prev => prev.map(t => 
-        t.id === targetTask.id ? { ...t, status: 'in-progress' } : t
+        t.id === targetTask!.id ? { ...t, status: 'in-progress' } : t
       ));
+    } else {
+      console.log('[useCollaboration] No target task found, using generic description');
     }
     
+    console.log('[useCollaboration] Setting isCollaborating to true');
     setIsCollaborating(true);
 
     // Enhancement 2: Build context-rich message with existing code analysis
@@ -437,10 +476,23 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       apiKey: localStorage.getItem('llmApiKey') || '',
       provider: localStorage.getItem('llmProvider') || 'anthropic',
     };
+    
+    console.log('[useCollaboration] LLM config:', {
+      hasApiKey: !!config.apiKey,
+      provider: config.provider
+    });
+    
+    console.log('[useCollaboration] Calling AI with context message length:', contextMessage.length);
 
     try {
       const result = await callAnthropic({ messages: [userMessage], config });
-      console.log(`[Collaboration] AI response received for ${agent.name}:`, result);
+      console.log('[useCollaboration] AI response received:', {
+        agentName: agent.name,
+        hasContent: !!result.content,
+        hasResponses: !!result.responses,
+        responsesLength: result.responses?.length || 0
+      });
+      
       // Try to split code and reason if possible
       let codeChanges = '';
       let reason = 'AI-generated code change';
@@ -449,26 +501,39 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
         const frontendResp = result.responses.find((r: any) => r.model === agent.role);
         if (frontendResp && typeof frontendResp.content === 'string') {
           codeChanges = frontendResp.content;
+          console.log('[useCollaboration] Found role-specific response:', agent.role);
         }
       }
       if (!codeChanges && result.content) codeChanges = result.content;
+      
+      console.log('[useCollaboration] Extracted code changes length:', codeChanges.length);
+      
       // Try to extract reason if present
       const match = codeChanges.match(/```[\w]*\n([\s\S]*?)```[\s\S]*?Reason:(.*)/i);
       if (match) {
         codeChanges = match[1].trim();
         reason = match[2].trim();
+        console.log('[useCollaboration] Extracted code and reason from match');
       } else {
         // Try alternative format
         const altMatch = codeChanges.match(/```[\w]*\n([\s\S]*?)```/);
         if (altMatch) {
           codeChanges = altMatch[1].trim();
           reason = `${agent.role} implementation for: ${actualTaskDescription}`;
+          console.log('[useCollaboration] Extracted code from alternative match');
         }
       }
       
       // Clean up any ''' comments and replace with //
       codeChanges = codeChanges.replace(/'''/g, '//');
+      
+      console.log('[useCollaboration] Final code changes:', {
+        codeLength: codeChanges.length,
+        reason,
+        fileId: activeFile.id
+      });
 
+      console.log('[useCollaboration] Proposing edit...');
       proposeEdit({
         agentId,
         fileId: activeFile.id,
@@ -483,8 +548,14 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
         },
         reason,
       });
+      
+      console.log('[useCollaboration] Edit proposed successfully');
     } catch (err) {
-      console.error(`[Collaboration] Error generating code for ${agent.name}:`, err);
+      console.error('[useCollaboration] Error generating code:', {
+        agentName: agent.name,
+        error: err,
+        errorMessage: (err as Error).message
+      });
       addMessage({
         agentId: 'orchestrator',
         content: `Error generating code: ${(err as Error).message}`,
@@ -494,10 +565,12 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       // Mark task as blocked if it failed
       if (targetTask) {
         setTasks(prev => prev.map(t => 
-          t.id === targetTask.id ? { ...t, status: 'blocked' } : t
+          t.id === targetTask!.id ? { ...t, status: 'blocked' } : t
         ));
       }
     }
+    
+    console.log('[useCollaboration] Setting isCollaborating to false');
     setIsCollaborating(false);
   }, [agents, activeFile, files, proposeEdit, addMessage, tasks]);
 

@@ -198,7 +198,7 @@ function App() {
   }
 
   const handleSendMessage = async (content: string) => {
-    debugLog('User message received:', content);
+    console.log('[App] User message received:', content);
     addMessage({
       agentId: 'user',
       content,
@@ -213,7 +213,21 @@ function App() {
       };
       const result = await extractTaskAssignment({ message: content, config });
       if (result && result.assignedTo && result.title) {
-        debugLog('Task assignment extracted:', result);
+        console.log('[App] Task assignment extracted:', result);
+        
+        // Verify the agent exists
+        const targetAgent = agents.find(a => a.id === result.assignedTo);
+        if (!targetAgent) {
+          console.log('[App] Agent not found for ID:', result.assignedTo);
+          console.log('[App] Available agents:', agents.map(a => ({ id: a.id, name: a.name })));
+          addMessage({
+            agentId: 'orchestrator',
+            content: `Error: Could not find agent with ID "${result.assignedTo}". Available agents: ${agents.map(a => a.name).join(', ')}`,
+            type: 'message',
+          });
+          return;
+        }
+        
         await createTask({
           assignedTo: result.assignedTo,
           title: result.title,
@@ -221,15 +235,16 @@ function App() {
           priority: 'medium',
           status: 'pending',
         }, false); // Don't auto-start, let user manually trigger
+        console.log('[App] Task created successfully');
         addMessage({
           agentId: 'orchestrator',
-          content: `Task "${result.title}" assigned to ${agents.find(a => a.id === result.assignedTo)?.name || result.assignedTo}.`,
+          content: `Task "${result.title}" assigned to ${targetAgent.name}.`,
           type: 'task-assignment',
         });
         return;
       }
     } catch (err) {
-      debugLog('Task assignment extraction failed:', err);
+      console.log('[App] Task assignment extraction failed:', err);
       // fallback or log error
     }
 
