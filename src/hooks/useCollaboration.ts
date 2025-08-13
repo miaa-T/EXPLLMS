@@ -248,7 +248,7 @@ export const useCollaboration = () => {
 
     try {
       // Create agent branch if it doesn't exist
-      const branchName = await createAgentBranch(edit.agentId, agent.role);
+      const branchName = await createAgentBranch(edit.agentId, edit.agentId);
       
       // Apply the edit to the file temporarily for the branch
       const file = files.find(f => f.id === edit.fileId);

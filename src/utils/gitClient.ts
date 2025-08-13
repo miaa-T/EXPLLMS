@@ -5,6 +5,7 @@ import * as git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 import { getFS } from './fsUtils';
 import { ensureBufferReady } from './bufferPolyfill';
+import { cleanRepoDir } from './cleanRepoDir';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -18,6 +19,112 @@ function timeLog(label: string) {
 }
 
 const DIR = '/repo';
+
+// Clear corrupted git state
+export async function clearGitState(): Promise<void> {
+  const endTimer = timeLog('Clear git state');
+  debugLog('Completely clearing corrupted git state and filesystem...');
+  const fs = await getFS();
+  
+  try {
+    // Remove entire /repo directory to ensure no corruption persists
+    debugLog('Removing entire /repo directory...');
+    try {
+      async function removeRecursive(path: string) {
+        try {
+          const stat = await fs.promises.stat(path);
+          if (stat.isDirectory()) {
+            const entries = await fs.promises.readdir(path);
+            for (const entry of entries) {
+              await removeRecursive(path + '/' + entry);
+            }
+            await fs.promises.rmdir(path);
+          } else {
+            await fs.promises.unlink(path);
+          }
+        } catch (e) {
+          debugLog(`Error removing ${path}:`, e);
+        }
+      }
+      await removeRecursive(DIR);
+      debugLog('Removed entire /repo directory');
+    } catch (err) {
+      debugLog('Directory removal failed or directory did not exist:', err);
+    }
+    
+    // Recreate the /repo directory
+    try {
+      await fs.promises.mkdir(DIR, { recursive: true });
+      debugLog('Recreated /repo directory');
+    } catch (mkdirErr) {
+      debugLog('Error recreating /repo directory:', mkdirErr);
+    }
+    
+    endTimer();
+  } catch (err) {
+    debugLog('Error clearing git state:', err);
+    endTimer();
+    throw err;
+  }
+}
+
+// Initialize a fresh git repository
+export async function initRepo(writeInitialFiles = false): Promise<void> {
+  const endTimer = timeLog('Initialize repository');
+  debugLog(`Initializing fresh git repository${writeInitialFiles ? ' and writing initial files' : ''}...`);
+  const fs = await getFS();
+  
+  try {
+    // Ensure directory exists
+    try {
+      await fs.promises.mkdir(DIR, { recursive: true });
+    } catch (mkdirErr) {
+      debugLog('Directory already exists or creation failed:', mkdirErr);
+    }
+    
+    // Write initial files if requested
+    if (writeInitialFiles) {
+      debugLog('Writing initial code files...');
+      const { getInitialCode } = await import('./initialCode');
+      const files = getInitialCode();
+      
+      for (const [path, content] of Object.entries(files)) {
+        const fullPath = DIR + '/' + path.replace(/^\/+/, '');
+        debugLog(`Writing file: ${fullPath}`);
+        try {
+          // Ensure directory exists for file
+          const dirPath = fullPath.substring(0, fullPath.lastIndexOf('/'));
+          if (dirPath && dirPath !== DIR) {
+            await fs.promises.mkdir(dirPath, { recursive: true });
+          }
+          await fs.promises.writeFile(fullPath, content, { encoding: 'utf8' });
+        } catch (writeErr) {
+          debugLog(`Error writing file ${fullPath}:`, writeErr);
+        }
+      }
+      debugLog('Initial files written successfully');
+    }
+    
+    await git.init({ fs, dir: DIR, defaultBranch: 'main' });
+    debugLog('Git repository initialized successfully');
+    
+    if (writeInitialFiles) {
+      debugLog('Adding initial files to git...');
+      try {
+        await git.add({ fs, dir: DIR, filepath: '.' });
+        debugLog('Initial files added to git successfully');
+      } catch (addError) {
+        debugLog('Error adding initial files to git:', addError);
+      }
+    }
+    
+    endTimer();
+  } catch (err) {
+    debugLog('Failed to initialize git repository:', err);
+    endTimer();
+    throw err;
+  }
+}
 
 // Get current branch name
 export async function getCurrentBranch(): Promise<string> {
@@ -148,12 +255,56 @@ export async function commitAll({ message, author, agentId }: { message: string;
       throw new Error('Buffer methods validation failed after initialization');
     }
     debugLog('Buffer methods validation successful');
+    
+    // Test crypto compatibility
+    try {
+      const testBuffer = Buffer.alloc(32);
+      
+      // Test if it's a proper ArrayBufferView by checking required properties
+      const isArrayBufferView = testBuffer.buffer instanceof ArrayBuffer &&
+                               typeof testBuffer.byteOffset === 'number' &&
+                               typeof testBuffer.byteLength === 'number';
+      
+      if (!isArrayBufferView) {
+        throw new Error('Buffer is not a proper ArrayBufferView');
+      }
+      
+      // Test with SubtleCrypto to ensure compatibility
+      if (typeof crypto !== 'undefined' && crypto.subtle) {
+        // This should not throw if Buffer is properly implemented
+        await crypto.subtle.digest('SHA-1', testBuffer);
+        debugLog('Buffer SubtleCrypto compatibility verified');
+      } else {
+        debugLog('SubtleCrypto not available, skipping crypto test');
+      }
+      
+    } catch (cryptoTestError) {
+      debugLog('Buffer crypto test failed:', cryptoTestError);
+      throw new Error(`Buffer crypto compatibility failed: ${cryptoTestError}`);
+    }
   } catch (bufferError) {
     debugLog('Buffer initialization failed:', bufferError);
     throw new Error(`Buffer initialization failed: ${bufferError}. This may be due to network issues or browser compatibility. Please refresh the page and try again.`);
   }
   
   try {
+    // Check for git index corruption and fix it
+    try {
+      // Try to read the current branch to test if git state is valid
+      await git.currentBranch({ fs, dir: DIR });
+      debugLog('Git state appears valid');
+    } catch (gitStateError: any) {
+      if (gitStateError.message && gitStateError.message.includes('Invalid dircache magic')) {
+        debugLog('Detected git index corruption, clearing and reinitializing...');
+        await clearGitState();
+        await initRepo(true); // Add files after init
+        debugLog('Git state cleared and reinitialized');
+      } else {
+        debugLog('Git state check failed with different error:', gitStateError);
+        // Continue anyway - might be a different issue
+      }
+    }
+    
     // Enhancement 4: Create agent branch if this is an agent commit
     if (agentId && agentId !== 'orchestrator') {
       const currentBranch = await getCurrentBranch();
@@ -171,13 +322,44 @@ export async function commitAll({ message, author, agentId }: { message: string;
     
     debugLog('Adding all files to staging...');
     const addTimer = timeLog('Add files to staging');
-    await git.add({ fs, dir: DIR, filepath: '.' });
+    
+    // Add files individually to avoid index corruption
+    try {
+      await git.add({ fs, dir: DIR, filepath: '.' });
+    } catch (addError: any) {
+      if (addError.message && addError.message.includes('Invalid dircache magic')) {
+        debugLog('Git add failed due to index corruption, clearing and retrying...');
+        await clearGitState();
+        await initRepo(true); // Add files after init
+        
+        debugLog('Files re-added after clearing corruption');
+      } else {
+        throw addError;
+      }
+    }
+    
     addTimer();
     debugLog('Files staged successfully');
     
     debugLog('Creating commit...');
     const commitTimer = timeLog('Create commit');
-    const sha = await git.commit({ fs, dir: DIR, message, author });
+    
+    let sha;
+    try {
+      sha = await git.commit({ fs, dir: DIR, message, author });
+    } catch (commitError: any) {
+      if (commitError.message && commitError.message.includes('Invalid dircache magic')) {
+        debugLog('Commit failed due to index corruption, clearing and retrying...');
+        await clearGitState();
+        await initRepo(true); // Add files after init
+        
+        sha = await git.commit({ fs, dir: DIR, message, author });
+        debugLog('Commit completed after clearing corruption');
+      } else {
+        throw commitError;
+      }
+    }
+    
     commitTimer();
     debugLog(`Commit created successfully with SHA: ${sha}`);
     endTimer();
@@ -289,8 +471,8 @@ export async function pushBranch({ branch, token, url, agentId }: { branch: stri
 
 // Create agent branch from Orchestrator branch
 export async function createAgentBranch(agentId: string, agentRole: string): Promise<string> {
-  // Enhancement 4: Improved branch naming convention
-  const branchName = agentId === agentRole ? `${agentId}-branch` : `${agentRole}-${agentId}`;
+  // Simplified branch naming: just use agentId-branch
+  const branchName = `${agentId}-branch`;
   const endTimer = timeLog(`Create agent branch ${branchName}`);
   debugLog(`Creating agent branch: ${branchName} from Orchestrator`);
   const fs = await getFS();

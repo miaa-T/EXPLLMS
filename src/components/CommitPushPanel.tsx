@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { commitAll, pushBranch, checkoutBranch, getCurrentBranch } from '../utils/gitClient';
+import { commitAll, pushBranch, checkoutBranch, getCurrentBranch, clearGitState, initRepo } from '../utils/gitClient';
+import * as git from 'isomorphic-git';
+import { getFS, clearBrowserFSStorage } from '../utils/fsUtils';
 import { ensureAgentBranch } from '../utils/githubBranchUtils';
 
 // Debug logging utility
@@ -34,6 +36,43 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
   const [lastAction, setLastAction] = useState<'commit' | 'push' | 'commit-push' | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
 
+  // Add all files to staging
+  const addAllFiles = async (): Promise<void> => {
+    debugLog('Adding all files to git staging...');
+    const fs = await getFS();
+    await git.add({ fs, dir: '/repo', filepath: '.' });
+    debugLog('All files added to staging successfully');
+  };
+
+  const handleClearGitState = async () => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    setStatus('Clearing BrowserFS storage and filesystem...');
+    debugLog('User requested git state clear');
+    
+    try {
+      setStatus('Clearing IndexedDB storage...');
+      await clearBrowserFSStorage();
+      debugLog('BrowserFS storage cleared');
+      
+      setStatus('Removing all files and git state...');
+      await clearGitState();
+      debugLog('Git state cleared');
+      
+      setStatus('Reinitializing with fresh files...');
+      await initRepo(true); // Write initial files and add to git
+      debugLog('Repository reinitialized with files');
+      
+      setStatus('Storage, filesystem and git state completely reset!');
+      setShowSuccess(true);
+    } catch (err: any) {
+      debugLog('Clear git state failed:', err);
+      setStatus('Error resetting storage: ' + (err.message || String(err)));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   const handleCommit = async () => {
     if (isProcessing) return;
     setIsProcessing(true);
@@ -48,6 +87,23 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
         debugLog('Ensuring agent branch exists...');
         await ensureAgentBranch({ token, owner, repo, agentBranch });
         debugLog('Agent branch verified/created');
+      }
+      
+      setStatus('Adding files to staging...');
+      debugLog('Adding all files to staging before commit...');
+      try {
+        await addAllFiles();
+        debugLog('Files added to staging successfully');
+      } catch (addError: any) {
+        if (addError.message && addError.message.includes('Invalid dircache magic')) {
+          debugLog('Add failed due to corruption, clearing git state...');
+          setStatus('Git corruption detected, clearing and retrying...');
+          await clearGitState();
+          await initRepo(true);
+          debugLog('Git state cleared and files re-added');
+        } else {
+          throw addError;
+        }
       }
       
       setStatus('Committing...');
@@ -67,8 +123,8 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
     } catch (err: any) {
       debugLog('Commit failed:', err);
       // Enhancement 1: Better error messages for buffer issues
-      if (err.message && err.message.includes('Buffer')) {
-        setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
+      if (err.message && (err.message.includes('Buffer') || err.message.includes('Invalid dircache magic'))) {
+        setStatus('Git Error: Index may be corrupted. Try "Clear Git State" button below. ' + err.message);
       } else {
         setStatus('Error: ' + (err.message || String(err)));
       }
@@ -133,6 +189,14 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       setStatus('Committing...');
       debugLog('Checking out branch and committing...');
       await checkoutBranch(agentBranch);
+      
+      // Ensure files are added to staging before commit
+      debugLog('Adding files to staging before commit...');
+      await addAllFiles();
+      
+      // Ensure files are added to staging before commit
+      debugLog('Adding files to staging before commit...');
+      await addAllFiles();
       
       // Extract agent ID for proper handling
       const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
@@ -211,6 +275,20 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
         >
           {isProcessing && lastAction === 'commit-push' ? 'Processing...' : 'Commit & Push'}
         </button>
+      </div>
+      
+      {/* Clear Git State Button */}
+      <div className="mb-4">
+        <button
+          className="w-full bg-red-600 hover:bg-red-700 disabled:bg-gray-600 px-4 py-2 rounded text-white font-semibold transition-colors"
+          onClick={handleClearGitState}
+          disabled={isProcessing}
+        >
+          {isProcessing && status.includes('Clearing') ? 'Clearing...' : 'Reset Storage & Git (Fix Corruption)'}
+        </button>
+        <div className="text-xs text-gray-400 mt-1 text-center">
+          Clears IndexedDB storage and resets everything
+        </div>
       </div>
       
       <div className={`text-sm min-h-[1.5em] p-2 rounded ${

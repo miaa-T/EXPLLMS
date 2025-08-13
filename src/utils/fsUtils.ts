@@ -9,6 +9,46 @@ export async function getFS() {
 // fsUtils.ts
 // Utilities for reading and writing files from the virtual git FS
 
+// Clear BrowserFS IndexedDB storage completely
+export async function clearBrowserFSStorage(): Promise<void> {
+  debugLog('Clearing BrowserFS IndexedDB storage completely...');
+  
+  try {
+    // Method 1: Clear IndexedDB databases
+    if ('indexedDB' in window) {
+      // Get all databases and delete them
+      try {
+        const databases = await indexedDB.databases();
+        for (const db of databases) {
+          if (db.name && (db.name.includes('BrowserFS') || db.name.includes('browserfs'))) {
+            debugLog(`Deleting IndexedDB database: ${db.name}`);
+            const deleteReq = indexedDB.deleteDatabase(db.name);
+            await new Promise((resolve, reject) => {
+              deleteReq.onsuccess = () => resolve(undefined);
+              deleteReq.onerror = () => reject(deleteReq.error);
+            });
+          }
+        }
+      } catch (dbError) {
+        debugLog('Error clearing IndexedDB databases:', dbError);
+      }
+    }
+    
+    // Method 2: Reset BrowserFS instance
+    fs = null;
+    pfs = null;
+    isInitialized = false;
+    debugLog('BrowserFS instance reset');
+    
+    // Method 3: Force re-initialization
+    await ensureFSReady();
+    debugLog('BrowserFS re-initialized with fresh storage');
+    
+  } catch (error) {
+    debugLog('Error during BrowserFS storage clear:', error);
+    throw error;
+  }
+}
 // Debug logging utility
 function debugLog(message: string, data?: any) {
   console.log(`[FS Debug] ${message}`, data || '');

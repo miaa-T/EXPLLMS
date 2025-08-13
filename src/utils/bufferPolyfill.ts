@@ -139,35 +139,54 @@ function validateBuffer(BufferConstructor: any): boolean {
 
 // Create minimal Buffer implementation as fallback
 function createMinimalBuffer() {
-  const MinimalBuffer = function(this: any, data: any, encoding?: string) {
+  // Create a proper Buffer constructor that extends Uint8Array
+  function MinimalBuffer(data: any, encoding?: string): any {
+    let uint8Array: Uint8Array;
+    
     if (typeof data === 'string') {
-      this.data = new TextEncoder().encode(data);
+      uint8Array = new TextEncoder().encode(data);
     } else if (data instanceof ArrayBuffer) {
-      this.data = new Uint8Array(data);
+      uint8Array = new Uint8Array(data);
     } else if (data instanceof Uint8Array) {
-      this.data = data;
+      uint8Array = new Uint8Array(data);
     } else if (typeof data === 'number') {
-      this.data = new Uint8Array(data);
+      uint8Array = new Uint8Array(data);
+    } else if (Array.isArray(data)) {
+      uint8Array = new Uint8Array(data);
     } else {
-      this.data = new Uint8Array(0);
+      uint8Array = new Uint8Array(0);
     }
-    this.length = this.data.length;
-  } as any;
+    
+    // Create a new Uint8Array that will serve as our Buffer
+    const buffer = new Uint8Array(uint8Array);
+    
+    // Add Buffer-specific methods directly to the Uint8Array instance
+    Object.setPrototypeOf(buffer, MinimalBuffer.prototype);
+    
+    return buffer;
+  }
+  
+  // Set up prototype chain: MinimalBuffer -> Uint8Array -> Object
+  MinimalBuffer.prototype = Object.create(Uint8Array.prototype);
+  MinimalBuffer.prototype.constructor = MinimalBuffer;
+  
+  // Add Symbol.toStringTag to prototype
+  Object.defineProperty(MinimalBuffer.prototype, Symbol.toStringTag, {
+    value: 'Uint8Array',
+    configurable: false
+  });
 
   MinimalBuffer.isBuffer = (obj: any) => obj instanceof MinimalBuffer;
   
   MinimalBuffer.concat = (list: any[]) => {
     const totalLength = list.reduce((sum, buf) => sum + buf.length, 0);
-    const result = new Uint8Array(totalLength);
+    const result = new MinimalBuffer(totalLength);
     let offset = 0;
     for (const buf of list) {
-      result.set(buf.data || buf, offset);
+      result.set(buf, offset);
       offset += buf.length;
     }
-    const buffer = new MinimalBuffer(0);
-    buffer.data = result;
-    buffer.length = result.length;
-    return buffer;
+    return result;
   };
   
   MinimalBuffer.alloc = (size: number) => new MinimalBuffer(size);
@@ -175,16 +194,88 @@ function createMinimalBuffer() {
   MinimalBuffer.from = (data: any, encoding?: string) => new MinimalBuffer(data, encoding);
 
   MinimalBuffer.prototype.toString = function(encoding = 'utf8') {
-    return new TextDecoder().decode(this.data);
+    return new TextDecoder().decode(this);
   };
 
   MinimalBuffer.prototype.slice = function(start = 0, end = this.length) {
-    const buffer = new MinimalBuffer(0);
-    buffer.data = this.data.slice(start, end);
-    buffer.length = buffer.data.length;
-    return buffer;
+    const sliced = Uint8Array.prototype.slice.call(this, start, end);
+    return new MinimalBuffer(sliced);
   };
 
+  MinimalBuffer.prototype.write = function(string, offset = 0, length, encoding = 'utf8') {
+    const bytes = new TextEncoder().encode(string);
+    const writeLength = Math.min(bytes.length, this.length - offset);
+    this.set(bytes.slice(0, writeLength), offset);
+    return writeLength;
+  };
+
+  MinimalBuffer.prototype.copy = function(target, targetStart = 0, sourceStart = 0, sourceEnd = this.length) {
+    const sourceData = this.slice(sourceStart, sourceEnd);
+    if (target.set) {
+      target.set(sourceData, targetStart);
+    }
+    return sourceData.length;
+  };
+
+  MinimalBuffer.prototype.writeUInt32BE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setUint32(offset, value, false); // false = big endian
+    return offset + 4;
+  };
+
+  MinimalBuffer.prototype.writeUInt32LE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setUint32(offset, value, true); // true = little endian
+    return offset + 4;
+  };
+
+  MinimalBuffer.prototype.readUInt32BE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getUint32(offset, false); // false = big endian
+  };
+
+  MinimalBuffer.prototype.readUInt32LE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getUint32(offset, true); // true = little endian
+  };
+
+  MinimalBuffer.prototype.writeUInt16BE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setUint16(offset, value, false); // false = big endian
+    return offset + 2;
+  };
+
+  MinimalBuffer.prototype.writeUInt16LE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setUint16(offset, value, true); // true = little endian
+    return offset + 2;
+  };
+
+  MinimalBuffer.prototype.readUInt16BE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getUint16(offset, false); // false = big endian
+  };
+
+  MinimalBuffer.prototype.readUInt16LE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getUint16(offset, true); // true = little endian
+  };
+
+  MinimalBuffer.prototype.writeUInt8 = function(value, offset = 0) {
+    this[offset] = value & 0xFF;
+    return offset + 1;
+  };
+
+  MinimalBuffer.prototype.readUInt8 = function(offset = 0) {
+    return this[offset];
+  };
+  
+  // Override subarray to return MinimalBuffer instances
+  MinimalBuffer.prototype.subarray = function(start = 0, end = this.length) {
+    const subarr = Uint8Array.prototype.subarray.call(this, start, end);
+    return new MinimalBuffer(subarr);
+  };
+  
   (window as any).Buffer = MinimalBuffer;
   (window as any).buffer = { Buffer: MinimalBuffer };
   

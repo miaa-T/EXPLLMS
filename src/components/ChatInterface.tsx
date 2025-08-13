@@ -90,7 +90,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
           return (
             <div
-              key={message.id}
+              key={`${message.id}-${message.timestamp.getTime()}`}
               className={`flex items-start space-x-3 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}
             >
               <div
