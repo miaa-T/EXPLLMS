@@ -51,23 +51,54 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
     debugLog('User requested git state clear');
     
     try {
+      // Step 1: Clear BrowserFS storage completely
       setStatus('Clearing IndexedDB storage...');
       await clearBrowserFSStorage();
       debugLog('BrowserFS storage cleared');
       
+      // Step 2: Clear git state
       setStatus('Removing all files and git state...');
       await clearGitState();
       debugLog('Git state cleared');
       
+      // Step 2.5: Wait a moment for cleanup to complete
+      setStatus('Waiting for cleanup to complete...');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // Step 3: Reinitialize everything
       setStatus('Reinitializing with fresh files...');
       await initRepo(true); // Write initial files and add to git
       debugLog('Repository reinitialized with files');
       
-      setStatus('Storage, filesystem and git state completely reset!');
+      // Step 4: Create initial commit on main branch
+      setStatus('Creating initial commit...');
+      try {
+        await commitAll({ 
+          message: 'Initial project setup', 
+          author,
+          agentId: 'orchestrator'
+        });
+        debugLog('Initial commit created successfully');
+        setStatus('Initial commit created! Now creating Orchestrator branch...');
+        
+        // Step 5: Create and switch to Orchestrator branch
+        await checkoutBranch('Orchestrator');
+        debugLog('Orchestrator branch created and checked out');
+        
+        setStatus('Storage, filesystem and git state completely reset with Orchestrator branch ready!');
+      } catch (commitError) {
+        debugLog('Initial commit failed:', commitError);
+        setStatus('Storage reset complete, but initial commit failed. You can try committing manually.');
+      }
+      
       setShowSuccess(true);
     } catch (err: any) {
       debugLog('Clear git state failed:', err);
-      setStatus('Error resetting storage: ' + (err.message || String(err)));
+      if (err.message && err.message.includes('readdir')) {
+        setStatus('Filesystem error detected. Please refresh the page completely and try again.');
+      } else {
+        setStatus('Error resetting storage: ' + (err.message || String(err)));
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -82,13 +113,14 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
     debugLog('Starting commit process', { agentBranch, author, owner, repo });
     
     try {
-      // Enhancement 4: Enhanced error handling for commit operations
+      // Step 1: Ensure repository and branch setup
       if (owner && repo) {
         debugLog('Ensuring agent branch exists...');
         await ensureAgentBranch({ token, owner, repo, agentBranch });
         debugLog('Agent branch verified/created');
       }
       
+      // Step 2: Enhanced file staging with corruption detection
       setStatus('Adding files to staging...');
       debugLog('Adding all files to staging before commit...');
       try {
@@ -100,21 +132,26 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
           setStatus('Git corruption detected, clearing and retrying...');
           await clearGitState();
           await initRepo(true);
+          // Re-add files after clearing corruption
+          await addAllFiles();
           debugLog('Git state cleared and files re-added');
         } else {
           throw addError;
         }
       }
       
+      // Step 3: Checkout target branch
       setStatus('Committing...');
       debugLog('Checking out branch...');
       await checkoutBranch(agentBranch);
       debugLog('Branch checked out, creating commit...');
       
+      // Step 4: Create commit with proper agent handling
       // Extract agent ID from branch name for proper agent branch handling
       const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
       await commitAll({ message: commitMsg, author, agentId });
       debugLog('Commit created successfully');
+      
       setStatus('Committed!');
       setShowSuccess(true);
       if (onCommitted) {
@@ -122,9 +159,9 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       }
     } catch (err: any) {
       debugLog('Commit failed:', err);
-      // Enhancement 1: Better error messages for buffer issues
+      // Enhanced error handling with specific solutions
       if (err.message && (err.message.includes('Buffer') || err.message.includes('Invalid dircache magic'))) {
-        setStatus('Git Error: Index may be corrupted. Try "Clear Git State" button below. ' + err.message);
+        setStatus('Git Index Corruption Detected. Click "Reset Storage & Git" to fix this issue. Error: ' + err.message);
       } else {
         setStatus('Error: ' + (err.message || String(err)));
       }
@@ -179,31 +216,42 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
     debugLog('Starting commit and push sequence');
     
     try {
-      // First commit
+      // Step 1: Prepare for commit
       setStatus('Preparing commit...');
       if (owner && repo) {
         debugLog('Ensuring agent branch exists...');
         await ensureAgentBranch({ token, owner, repo, agentBranch });
       }
       
+      // Step 2: Enhanced commit process
       setStatus('Committing...');
       debugLog('Checking out branch and committing...');
       await checkoutBranch(agentBranch);
       
-      // Ensure files are added to staging before commit
+      // Enhanced file staging with error recovery
       debugLog('Adding files to staging before commit...');
-      await addAllFiles();
-      
-      // Ensure files are added to staging before commit
-      debugLog('Adding files to staging before commit...');
-      await addAllFiles();
+      try {
+        await addAllFiles();
+      } catch (addError: any) {
+        if (addError.message && addError.message.includes('Invalid dircache magic')) {
+          debugLog('Staging failed due to corruption, clearing and retrying...');
+          setStatus('Git corruption detected during staging, fixing...');
+          await clearGitState();
+          await initRepo(true);
+          await checkoutBranch(agentBranch);
+          await addAllFiles();
+          debugLog('Git state cleared and files re-staged');
+        } else {
+          throw addError;
+        }
+      }
       
       // Extract agent ID for proper handling
       const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
       await commitAll({ message: commitMsg, author, agentId });
       debugLog('Commit successful, starting push...');
       
-      // Then push
+      // Step 3: Push to remote
       setStatus('Pushing to GitHub...');
       const pushUrl = repoUrl || (owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined);
       await pushBranch({ branch: agentBranch, token, url: pushUrl, agentId });
@@ -216,9 +264,11 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       }
     } catch (err: any) {
       debugLog('Commit and push failed:', err);
-      // Enhancement 1: Better error messages
+      // Enhanced error handling with actionable solutions
       if (err.message && err.message.includes('Buffer')) {
-        setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
+        setStatus('Buffer/Git Error: Click "Reset Storage & Git" to fix corruption issues. Error: ' + err.message);
+      } else if (err.message && err.message.includes('Invalid dircache magic')) {
+        setStatus('Git Index Corruption: Click "Reset Storage & Git" to completely reset and fix. Error: ' + err.message);
       } else {
         setStatus('Error: ' + (err.message || String(err)));
       }

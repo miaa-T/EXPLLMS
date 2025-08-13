@@ -1,11 +1,6 @@
 // Export a function to get the BrowserFS-backed fs instance for isomorphic-git
 import { ensureBufferReady } from './bufferPolyfill';
 
-export async function getFS() {
-  await ensureBufferReady();
-  await ensureFSReady();
-  return fs;
-}
 // fsUtils.ts
 // Utilities for reading and writing files from the virtual git FS
 
@@ -14,6 +9,23 @@ export async function clearBrowserFSStorage(): Promise<void> {
   debugLog('Clearing BrowserFS IndexedDB storage completely...');
   
   try {
+    // First, close any existing BrowserFS instances
+    if (fs) {
+      try {
+        // Try to unmount if method exists
+        if (typeof (fs as any).unmount === 'function') {
+          (fs as any).unmount();
+        }
+      } catch (unmountError) {
+        debugLog('Error unmounting BrowserFS:', unmountError);
+      }
+    }
+    
+    // Reset the module-level variables
+    fs = null;
+    pfs = null;
+    isInitialized = false;
+    
     // Method 1: Clear IndexedDB databases
     if ('indexedDB' in window) {
       // Get all databases and delete them
@@ -26,6 +38,10 @@ export async function clearBrowserFSStorage(): Promise<void> {
             await new Promise((resolve, reject) => {
               deleteReq.onsuccess = () => resolve(undefined);
               deleteReq.onerror = () => reject(deleteReq.error);
+              deleteReq.onblocked = () => {
+                debugLog(`Database ${db.name} deletion blocked, continuing anyway`);
+                resolve(undefined);
+              };
             });
           }
         }
@@ -34,15 +50,22 @@ export async function clearBrowserFSStorage(): Promise<void> {
       }
     }
     
-    // Method 2: Reset BrowserFS instance
-    fs = null;
-    pfs = null;
-    isInitialized = false;
-    debugLog('BrowserFS instance reset');
+    // Method 2: Clear any cached data
+    try {
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        for (const cacheName of cacheNames) {
+          if (cacheName.includes('browserfs') || cacheName.includes('BrowserFS')) {
+            await caches.delete(cacheName);
+            debugLog(`Cleared cache: ${cacheName}`);
+          }
+        }
+      }
+    } catch (cacheError) {
+      debugLog('Error clearing caches:', cacheError);
+    }
     
-    // Method 3: Force re-initialization
-    await ensureFSReady();
-    debugLog('BrowserFS re-initialized with fresh storage');
+    debugLog('BrowserFS storage cleared, ready for re-initialization');
     
   } catch (error) {
     debugLog('Error during BrowserFS storage clear:', error);
@@ -62,16 +85,30 @@ let fs: any;
 let pfs: any;
 let isInitialized = false;
 
-function ensureFSReady() {
+async function ensureFSReady() {
   return new Promise<void>((resolve, reject) => {
     if (fs && pfs && isInitialized) return resolve();
     debugLog('Initializing BrowserFS...');
     const BrowserFS = (window as any).BrowserFS;
     if (!BrowserFS) return reject(new Error('BrowserFS is not loaded'));
     
-    BrowserFS.configure({ fs: "IndexedDB", options: {} }, function (err: any) {
+    // Enhanced BrowserFS configuration with better error handling
+    const config = {
+      fs: "IndexedDB",
+      options: {
+        storeName: 'browserfs-store',
+        cacheSize: 100
+      }
+    };
+    
+    BrowserFS.configure(config, function (err: any) {
       if (err) return reject(err);
       fs = BrowserFS.BFSRequire('fs');
+      
+      // Validate that fs has required methods
+      if (!fs || !fs.readdir || !fs.stat || !fs.readFile || !fs.writeFile) {
+        return reject(new Error('BrowserFS did not provide required filesystem methods'));
+      }
       
       // Create promises wrapper manually if it doesn't exist
       if (!fs.promises) {
@@ -97,6 +134,9 @@ function ensureFSReady() {
           rmdir: (path: string) => new Promise((resolve, reject) => {
             fs.rmdir(path, (err: any) => err ? reject(err) : resolve(undefined));
           }),
+          exists: (path: string) => new Promise((resolve) => {
+            fs.exists(path, (exists: boolean) => resolve(exists));
+          }),
         };
       } else {
         pfs = fs.promises;
@@ -114,6 +154,23 @@ function ensureFSReady() {
       });
     });
   });
+}
+
+export async function getFS() {
+  await ensureBufferReady();
+  await ensureFSReady();
+  
+  // Double-check that fs is properly initialized
+  if (!fs) {
+    throw new Error('Filesystem failed to initialize');
+  }
+  
+  // Ensure fs has the required methods
+  if (!fs.readdir || !fs.stat || !fs.readFile || !fs.writeFile) {
+    throw new Error('Filesystem is missing required methods');
+  }
+  
+  return fs;
 }
 
 // Recursively list all files in a directory

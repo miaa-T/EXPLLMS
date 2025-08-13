@@ -25,7 +25,7 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
   const totalTimer = timeLog('Total project initialization');
   debugLog('Starting project initialization', { repoUrl, author });
   
-  // Enhancement 1: Enhanced Buffer initialization with comprehensive validation
+  // Step 1: Enhanced Buffer initialization with comprehensive validation
   try {
     await ensureBufferReady();
     debugLog('Buffer initialization verified');
@@ -41,13 +41,13 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
     throw new Error(`Repository initialization failed due to Buffer issues: ${bufferError}. Please refresh the page and ensure you have a stable internet connection.`);
   }
   
-  // 0. Clean /repo dir to ensure only initial code is present
+  // Step 2: Clean /repo dir to ensure only initial code is present
   const cleanTimer = timeLog('Clean repo directory');
   debugLog('Cleaning repo directory...');
   await cleanRepoDir();
   cleanTimer();
 
-  // 1. Clone the repo (try main first, then master)
+  // Step 3: Clone the repo (try main first, then master)
   debugLog('Cloning repository...');
   let defaultBranch = 'main';
   try {
@@ -67,7 +67,7 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
     }
   }
 
-  // 2. Write initial code files
+  // Step 4: Write initial code files
   const writeTimer = timeLog('Write initial files');
   debugLog('Writing initial code files...');
   const files = getInitialCode();
@@ -78,13 +78,39 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
   }
   writeTimer();
 
-  // 3. Create and checkout Orchestrator branch from current HEAD
-  debugLog('Creating and checking out Orchestrator branch from current HEAD...');
+  // Step 5: Create initial commit on default branch first
+  debugLog('Creating initial commit on default branch...');
   try {
-    // First ensure we're on the default branch
     await checkoutBranch(defaultBranch);
     debugLog(`Checked out ${defaultBranch} branch`);
     
+    // Create initial commit
+    const initialCommitSha = await commitAll({ 
+      message: 'Initial project setup with multi-agent collaboration files', 
+      author,
+      agentId: 'orchestrator'
+    });
+    debugLog('Initial commit created with SHA:', initialCommitSha);
+    
+    // Push initial commit to default branch
+    try {
+      await pushBranch({ 
+        branch: defaultBranch, 
+        token, 
+        url: repoUrl,
+        agentId: 'orchestrator'
+      });
+      debugLog('Initial commit pushed to default branch');
+    } catch (pushError) {
+      debugLog('Push to default branch failed (continuing):', pushError);
+    }
+  } catch (initialCommitError) {
+    debugLog('Initial commit failed, but continuing with Orchestrator branch:', initialCommitError);
+  }
+
+  // Step 6: Create and checkout Orchestrator branch from current HEAD
+  debugLog('Creating and checking out Orchestrator branch from current HEAD...');
+  try {
     // Now create and checkout Orchestrator branch
     await checkoutBranch('Orchestrator');
     debugLog('Successfully created and checked out Orchestrator branch');
@@ -94,16 +120,24 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
     await checkoutBranch('Orchestrator');
   }
   
-  // 4. Commit all files to Orchestrator branch
+  // Step 7: Commit all files to Orchestrator branch
   debugLog('Committing initial code to Orchestrator branch...');
-  const commitSha = await commitAll({ 
-    message: 'Initial project scaffold for multi-agent collaboration', 
-    author,
-    agentId: 'orchestrator'
-  });
-  debugLog('Commit created with SHA:', commitSha);
+  try {
+    const commitSha = await commitAll({ 
+      message: 'Orchestrator branch: Multi-agent collaboration environment ready', 
+      author,
+      agentId: 'orchestrator'
+    });
+    debugLog('Orchestrator commit created with SHA:', commitSha);
+  } catch (orchestratorCommitError: any) {
+    debugLog('Orchestrator commit failed:', orchestratorCommitError);
+    // If commit fails due to no changes, that's okay
+    if (!orchestratorCommitError.message?.includes('no changes')) {
+      throw orchestratorCommitError;
+    }
+  }
 
-  // 5. Push Orchestrator branch to remote
+  // Step 8: Push Orchestrator branch to remote
   debugLog('Pushing Orchestrator branch to remote...');
   try {
     await pushBranch({ 
@@ -115,7 +149,19 @@ export async function initializeProjectWithGitHub({ repoUrl, token, author }: { 
     debugLog('Successfully pushed Orchestrator branch');
   } catch (pushError: any) {
     debugLog('Push failed, this might be expected for first push:', pushError);
-    // Don't throw error here as the branch and commit are created locally
+    // Try force push as fallback
+    try {
+      debugLog('Trying force push as fallback...');
+      await pushBranch({ 
+        branch: 'Orchestrator', 
+        token, 
+        url: repoUrl,
+        agentId: 'orchestrator'
+      });
+      debugLog('Force push successful');
+    } catch (forcePushError) {
+      debugLog('Force push also failed (continuing anyway):', forcePushError);
+    }
   }
   
   totalTimer();

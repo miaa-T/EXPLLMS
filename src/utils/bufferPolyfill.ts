@@ -1,7 +1,26 @@
 // Enhanced Buffer polyfill with comprehensive initialization and error handling
 // This addresses Enhancement 1: Repository Configuration Error Resolution
 
+// Global flag to track initialization state
+let isInitializing = false;
+let initializationPromise: Promise<void> | null = null;
+
 export function initializeBuffer(): Promise<void> {
+  // Prevent multiple simultaneous initializations
+  if (isInitializing && initializationPromise) {
+    return initializationPromise;
+  }
+  
+  isInitializing = true;
+  initializationPromise = performInitialization();
+  
+  return initializationPromise.finally(() => {
+    isInitializing = false;
+    initializationPromise = null;
+  });
+}
+
+function performInitialization(): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
       // Check if Buffer is already properly initialized
@@ -270,6 +289,51 @@ function createMinimalBuffer() {
     return this[offset];
   };
   
+  // Add additional methods for git compatibility
+  MinimalBuffer.prototype.writeInt32BE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setInt32(offset, value, false); // false = big endian
+    return offset + 4;
+  };
+
+  MinimalBuffer.prototype.writeInt32LE = function(value, offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    view.setInt32(offset, value, true); // true = little endian
+    return offset + 4;
+  };
+
+  MinimalBuffer.prototype.readInt32BE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getInt32(offset, false); // false = big endian
+  };
+
+  MinimalBuffer.prototype.readInt32LE = function(offset = 0) {
+    const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+    return view.getInt32(offset, true); // true = little endian
+  };
+
+  MinimalBuffer.prototype.fill = function(value, offset = 0, end = this.length) {
+    const fillValue = typeof value === 'string' ? value.charCodeAt(0) : value;
+    for (let i = offset; i < end && i < this.length; i++) {
+      this[i] = fillValue & 0xFF;
+    }
+    return this;
+  };
+
+  MinimalBuffer.prototype.indexOf = function(value, byteOffset = 0) {
+    const searchValue = typeof value === 'string' ? value.charCodeAt(0) : value;
+    for (let i = byteOffset; i < this.length; i++) {
+      if (this[i] === searchValue) {
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  MinimalBuffer.prototype.includes = function(value, byteOffset = 0) {
+    return this.indexOf(value, byteOffset) !== -1;
+  };
+
   // Override subarray to return MinimalBuffer instances
   MinimalBuffer.prototype.subarray = function(start = 0, end = this.length) {
     const subarr = Uint8Array.prototype.subarray.call(this, start, end);

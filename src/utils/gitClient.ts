@@ -5,7 +5,6 @@ import * as git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 import { getFS } from './fsUtils';
 import { ensureBufferReady } from './bufferPolyfill';
-import { cleanRepoDir } from './cleanRepoDir';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -20,7 +19,7 @@ function timeLog(label: string) {
 
 const DIR = '/repo';
 
-// Clear corrupted git state
+// Clear corrupted git state completely
 export async function clearGitState(): Promise<void> {
   const endTimer = timeLog('Clear git state');
   debugLog('Completely clearing corrupted git state and filesystem...');
@@ -68,13 +67,25 @@ export async function clearGitState(): Promise<void> {
   }
 }
 
-// Initialize a fresh git repository
+// Initialize a fresh git repository with proper index handling
 export async function initRepo(writeInitialFiles = false): Promise<void> {
   const endTimer = timeLog('Initialize repository');
   debugLog(`Initializing fresh git repository${writeInitialFiles ? ' and writing initial files' : ''}...`);
-  const fs = await getFS();
+  
+  let fs: any;
+  try {
+    fs = await getFS();
+    debugLog('Filesystem obtained for repository initialization');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem for init:', fsError);
+    throw new Error(`Repository initialization failed: ${fsError}. Please refresh the page and try again.`);
+  }
   
   try {
+    // Ensure Buffer is ready before any git operations
+    await ensureBufferReady();
+    debugLog('Buffer verified for git operations');
+    
     // Ensure directory exists
     try {
       await fs.promises.mkdir(DIR, { recursive: true });
@@ -105,16 +116,39 @@ export async function initRepo(writeInitialFiles = false): Promise<void> {
       debugLog('Initial files written successfully');
     }
     
-    await git.init({ fs, dir: DIR, defaultBranch: 'main' });
+    // Initialize git with proper configuration
+    await git.init({ 
+      fs, 
+      dir: DIR, 
+      defaultBranch: 'main',
+      bare: false
+    });
     debugLog('Git repository initialized successfully');
     
+    // Configure git user if not set
+    try {
+      await git.setConfig({ fs, dir: DIR, path: 'user.name', value: 'Multi-Agent System' });
+      await git.setConfig({ fs, dir: DIR, path: 'user.email', value: 'agents@multiagent.local' });
+      debugLog('Git user configuration set');
+    } catch (configErr) {
+      debugLog('Git config warning (continuing):', configErr);
+    }
+    
     if (writeInitialFiles) {
-      debugLog('Adding initial files to git...');
+      debugLog('Adding initial files to git with proper staging...');
       try {
-        await git.add({ fs, dir: DIR, filepath: '.' });
-        debugLog('Initial files added to git successfully');
+        // Add files one by one to avoid index corruption
+        const files = await fs.promises.readdir(DIR);
+        for (const file of files) {
+          if (!file.startsWith('.')) {
+            await git.add({ fs, dir: DIR, filepath: file });
+            debugLog(`Added file to staging: ${file}`);
+          }
+        }
+        debugLog('Initial files staged successfully');
       } catch (addError) {
         debugLog('Error adding initial files to git:', addError);
+        throw addError;
       }
     }
     
@@ -128,8 +162,8 @@ export async function initRepo(writeInitialFiles = false): Promise<void> {
 
 // Get current branch name
 export async function getCurrentBranch(): Promise<string> {
-  const fs = await getFS();
   try {
+    const fs = await getFS();
     const branch = await git.currentBranch({ fs, dir: DIR });
     return branch || 'main';
   } catch (err) {
@@ -138,18 +172,30 @@ export async function getCurrentBranch(): Promise<string> {
   }
 }
 
-// Clone a repo into the virtual FS
+// Clone a repo into the virtual FS with enhanced error handling
 export async function cloneRepo({ url, token, branch }: { url: string; token: string; branch?: string }) {
   const endTimer = timeLog(`Clone ${url}`);
   debugLog(`Starting clone: ${url} (branch: ${branch || 'default'})`);
-  const fs = await getFS();
+  
+  let fs: any;
   try {
+    fs = await getFS();
+    debugLog('Filesystem obtained for cloning');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem for clone:', fsError);
+    throw new Error(`Clone failed due to filesystem issues: ${fsError}`);
+  }
+  
+  try {
+    // Ensure Buffer is ready
+    await ensureBufferReady();
+    
     const cloneOptions: any = {
       fs,
       http,
       dir: DIR,
       url,
-      singleBranch: false, // Allow multiple branches
+      singleBranch: false,
       depth: 1,
       remote: 'origin',
       onAuth: () => {
@@ -184,7 +230,6 @@ export async function cloneRepo({ url, token, branch }: { url: string; token: st
       }
     } catch (remoteErr) {
       debugLog('Error checking/setting remotes:', remoteErr);
-      // Try to add remote manually
       try {
         await git.addRemote({ fs, dir: DIR, remote: 'origin', url });
         debugLog('Origin remote added manually');
@@ -201,12 +246,24 @@ export async function cloneRepo({ url, token, branch }: { url: string; token: st
   }
 }
 
-// Checkout or create a branch
+// Checkout or create a branch with enhanced handling
 export async function checkoutBranch(branch: string) {
   const endTimer = timeLog(`Checkout branch ${branch}`);
   debugLog(`Checking out branch: ${branch}`);
-  const fs = await getFS();
+  
+  let fs: any;
   try {
+    fs = await getFS();
+    debugLog('Filesystem obtained for branch checkout');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem for checkout:', fsError);
+    throw new Error(`Branch checkout failed due to filesystem issues: ${fsError}`);
+  }
+  
+  try {
+    // Ensure Buffer is ready
+    await ensureBufferReady();
+    
     // First check if branch exists locally
     const branches = await git.listBranches({ fs, dir: DIR });
     debugLog(`Available local branches: ${branches.join(', ')}`);
@@ -236,16 +293,24 @@ export async function checkoutBranch(branch: string) {
   }
 }
 
-// Commit changes
+// Enhanced commit function with proper index handling
 export async function commitAll({ message, author, agentId }: { message: string; author: { name: string; email: string }; agentId?: string }) {
   const endTimer = timeLog(`Commit: ${message}`);
   debugLog(`Starting commit with message: "${message}"`);
   debugLog(`Author:`, author);
   if (agentId) debugLog(`Agent ID: ${agentId}`);
-  const fs = await getFS();
   
-  // Enhancement 1 & 4: Enhanced Buffer initialization with comprehensive error handling
+  let fs: any;
   try {
+    fs = await getFS();
+    debugLog('Filesystem obtained successfully');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem:', fsError);
+    throw new Error(`Filesystem initialization failed: ${fsError}. Please refresh the page and try again.`);
+  }
+  
+  try {
+    // Enhanced Buffer initialization with comprehensive error handling
     await ensureBufferReady();
     debugLog('Buffer verification passed');
     
@@ -256,11 +321,11 @@ export async function commitAll({ message, author, agentId }: { message: string;
     }
     debugLog('Buffer methods validation successful');
     
-    // Test crypto compatibility
+    // Test crypto compatibility to prevent index corruption
     try {
       const testBuffer = Buffer.alloc(32);
       
-      // Test if it's a proper ArrayBufferView by checking required properties
+      // Test if it's a proper ArrayBufferView
       const isArrayBufferView = testBuffer.buffer instanceof ArrayBuffer &&
                                typeof testBuffer.byteOffset === 'number' &&
                                typeof testBuffer.byteLength === 'number';
@@ -271,11 +336,8 @@ export async function commitAll({ message, author, agentId }: { message: string;
       
       // Test with SubtleCrypto to ensure compatibility
       if (typeof crypto !== 'undefined' && crypto.subtle) {
-        // This should not throw if Buffer is properly implemented
         await crypto.subtle.digest('SHA-1', testBuffer);
         debugLog('Buffer SubtleCrypto compatibility verified');
-      } else {
-        debugLog('SubtleCrypto not available, skipping crypto test');
       }
       
     } catch (cryptoTestError) {
@@ -297,15 +359,14 @@ export async function commitAll({ message, author, agentId }: { message: string;
       if (gitStateError.message && gitStateError.message.includes('Invalid dircache magic')) {
         debugLog('Detected git index corruption, clearing and reinitializing...');
         await clearGitState();
-        await initRepo(true); // Add files after init
+        await initRepo(true);
         debugLog('Git state cleared and reinitialized');
       } else {
         debugLog('Git state check failed with different error:', gitStateError);
-        // Continue anyway - might be a different issue
       }
     }
     
-    // Enhancement 4: Create agent branch if this is an agent commit
+    // Create agent branch if this is an agent commit
     if (agentId && agentId !== 'orchestrator') {
       const currentBranch = await getCurrentBranch();
       const expectedAgentBranch = `${agentId}-branch`;
@@ -320,18 +381,77 @@ export async function commitAll({ message, author, agentId }: { message: string;
       }
     }
     
-    debugLog('Adding all files to staging...');
+    debugLog('Adding all files to staging with enhanced method...');
     const addTimer = timeLog('Add files to staging');
     
-    // Add files individually to avoid index corruption
     try {
-      await git.add({ fs, dir: DIR, filepath: '.' });
+      // Enhanced staging: check if directory exists first
+      let files: string[] = [];
+      try {
+        // Use callback-style readdir to avoid promises issues
+        files = await new Promise<string[]>((resolve, reject) => {
+          fs.readdir(DIR, (err: any, fileList: string[]) => {
+            if (err) {
+              debugLog('Error reading directory:', err);
+              reject(err);
+            } else {
+              resolve(fileList || []);
+            }
+          });
+        });
+      } catch (readdirError) {
+        debugLog('Directory read failed, checking if directory exists:', readdirError);
+        // Try to create directory if it doesn't exist
+        try {
+          await new Promise<void>((resolve, reject) => {
+            fs.mkdir(DIR, { recursive: true }, (err: any) => {
+              if (err && err.code !== 'EEXIST') {
+                reject(err);
+              } else {
+                resolve();
+              }
+            });
+          });
+          // Try reading again after creating directory
+          files = await new Promise<string[]>((resolve, reject) => {
+            fs.readdir(DIR, (err: any, fileList: string[]) => {
+              if (err) reject(err);
+              else resolve(fileList || []);
+            });
+          });
+        } catch (mkdirError) {
+          debugLog('Failed to create directory:', mkdirError);
+          throw new Error(`Repository directory not accessible: ${mkdirError}`);
+        }
+      }
+      
+      const filesToAdd = files.filter(file => !file.startsWith('.git') && !file.startsWith('.'));
+      
+      debugLog(`Found ${filesToAdd.length} files to stage:`, filesToAdd);
+      
+      for (const file of filesToAdd) {
+        try {
+          await git.add({ fs, dir: DIR, filepath: file });
+          debugLog(`Successfully staged: ${file}`);
+        } catch (fileAddError) {
+          debugLog(`Failed to stage ${file}:`, fileAddError);
+          // Continue with other files
+        }
+      }
+      
+      // Also try to add all files at once as backup
+      try {
+        await git.add({ fs, dir: DIR, filepath: '.' });
+        debugLog('Bulk add completed successfully');
+      } catch (bulkAddError) {
+        debugLog('Bulk add failed, but individual files were staged:', bulkAddError);
+      }
+      
     } catch (addError: any) {
       if (addError.message && addError.message.includes('Invalid dircache magic')) {
         debugLog('Git add failed due to index corruption, clearing and retrying...');
         await clearGitState();
-        await initRepo(true); // Add files after init
-        
+        await initRepo(true);
         debugLog('Files re-added after clearing corruption');
       } else {
         throw addError;
@@ -346,14 +466,34 @@ export async function commitAll({ message, author, agentId }: { message: string;
     
     let sha;
     try {
-      sha = await git.commit({ fs, dir: DIR, message, author });
+      sha = await git.commit({ 
+        fs, 
+        dir: DIR, 
+        message, 
+        author: {
+          name: author.name,
+          email: author.email,
+          timestamp: Math.floor(Date.now() / 1000),
+          timezoneOffset: new Date().getTimezoneOffset()
+        }
+      });
     } catch (commitError: any) {
       if (commitError.message && commitError.message.includes('Invalid dircache magic')) {
         debugLog('Commit failed due to index corruption, clearing and retrying...');
         await clearGitState();
-        await initRepo(true); // Add files after init
+        await initRepo(true);
         
-        sha = await git.commit({ fs, dir: DIR, message, author });
+        sha = await git.commit({ 
+          fs, 
+          dir: DIR, 
+          message, 
+          author: {
+            name: author.name,
+            email: author.email,
+            timestamp: Math.floor(Date.now() / 1000),
+            timezoneOffset: new Date().getTimezoneOffset()
+          }
+        });
         debugLog('Commit completed after clearing corruption');
       } else {
         throw commitError;
@@ -371,15 +511,23 @@ export async function commitAll({ message, author, agentId }: { message: string;
   }
 }
 
-// Push branch
+// Enhanced push function
 export async function pushBranch({ branch, token, url, agentId }: { branch: string; token: string; url?: string; agentId?: string }) {
   const endTimer = timeLog(`Push branch ${branch}`);
   debugLog(`Starting push for branch: ${branch}`);
   if (agentId) debugLog(`Agent ID: ${agentId}`);
-  const fs = await getFS();
   
-  // Enhancement 4: Enhanced Buffer check for push operations
+  let fs: any;
   try {
+    fs = await getFS();
+    debugLog('Filesystem obtained for push operation');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem for push:', fsError);
+    throw new Error(`Push failed due to filesystem issues: ${fsError}`);
+  }
+  
+  try {
+    // Enhanced Buffer check for push operations
     await ensureBufferReady();
     debugLog('Buffer ready for push operation');
   } catch (bufferError) {
@@ -440,7 +588,7 @@ export async function pushBranch({ branch, token, url, agentId }: { branch: stri
     }
     
     try {
-      debugLog('Attempting normal push...');
+      debugLog('Attempting push...');
       const result = await git.push(pushOptions);
       debugLog('Push completed successfully:', result);
       endTimer();
@@ -471,11 +619,18 @@ export async function pushBranch({ branch, token, url, agentId }: { branch: stri
 
 // Create agent branch from Orchestrator branch
 export async function createAgentBranch(agentId: string, agentRole: string): Promise<string> {
-  // Simplified branch naming: just use agentId-branch
   const branchName = `${agentId}-branch`;
   const endTimer = timeLog(`Create agent branch ${branchName}`);
   debugLog(`Creating agent branch: ${branchName} from Orchestrator`);
-  const fs = await getFS();
+  
+  let fs: any;
+  try {
+    fs = await getFS();
+    debugLog('Filesystem obtained for branch creation');
+  } catch (fsError) {
+    debugLog('Failed to get filesystem for branch creation:', fsError);
+    throw new Error(`Branch creation failed due to filesystem issues: ${fsError}`);
+  }
   
   try {
     // Enhanced Buffer check before branch operations
@@ -518,8 +673,8 @@ export async function createAgentBranch(agentId: string, agentRole: string): Pro
 
 // Get list of all branches
 export async function listBranches(): Promise<string[]> {
-  const fs = await getFS();
   try {
+    const fs = await getFS();
     const branches = await git.listBranches({ fs, dir: DIR });
     debugLog('Available branches:', branches);
     return branches;
@@ -528,5 +683,3 @@ export async function listBranches(): Promise<string[]> {
     return [];
   }
 }
-
-// No default export; use named exports only
