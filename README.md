@@ -1,98 +1,95 @@
-📄 Specification Document – Shared Code Editor Integration for Experimentation Chat
-🧩 Project Overview
-The goal of this module is to integrate a collaborative code editing environment into the experimentation phase of the LM Chat platform. This environment will support structured, multi-role collaboration between AI agents representing different software engineering roles (e.g., Frontend Developer, Backend Developer, Architect, Tester) and the human user.
+# 🧩 Multi-Agent Collaborative Code Experimentation Platform
 
-Instead of exchanging large blocks of code inside the chat thread—which can lead to readability issues and disorganized workflows—the new structure introduces a shared, dynamic, and real-time editor embedded within the chat interface. This reduces risks of "spaghetti code," enables better traceability of contributions, and allows effective benchmarking and iteration.
+## Overview
 
-🔧 Key Features and Functional Requirements
-1. Editor Integration
-Integrate a browser-based editor using Monaco Editor or VS Code Web (via code-server or similar).
+This project integrates a collaborative code editing environment into the experimentation phase of an LM Chat platform. It enables structured, multi-role collaboration between AI agents (Frontend Developer, Backend Developer, Architect, Tester, Summary Agent) and human users, focusing on modular, testable, and traceable code contributions.
 
-Allow real-time code editing.
+## Features
 
-Multi-language support (initial focus on Python, JavaScript, or other relevant languages depending on the use case).
+### 1. Editor Integration
+- Browser-based editor (Monaco Editor or VS Code Web).
+- Real-time collaborative editing.
+- Multi-language support (initial focus: Python, JavaScript).
+- Syntax highlighting, auto-completion, linting.
+- File tab management for multi-file projects.
+- Optional split view for version comparison.
 
-Syntax highlighting, auto-completion, and linting.
+### 2. Role-Based Editing
+- Code changes are color-coded or annotated per agent/role.
+- AI agent names can be tagged near code blocks (read-only).
+- Agents are guided/restricted in file modifications based on assigned tasks.
 
-File tab management (ability to simulate multiple files for larger projects).
+### 3. Chat + Editor Synchronization
+- Chat and code editor appear side-by-side or in a toggle layout.
+- AI agent code proposals are injected directly into the editor.
+- Chat history logs context/reason for code changes and links to editor updates.
 
-Split view support (optional for comparing two versions).
+### 4. Human Control Interface
+- Approve/reject suggested edits.
+- Assign tasks to roles via UI controls.
+- Pin/save file versions.
+- Switch between collaboration rounds/phases.
 
-2. Role-Based Editing View
-Display code changes per agent/role with color coding or comment annotations (e.g., Frontend Dev = blue, Tester = green).
+### 5. Code Versioning / Snapshots
+- Automatic snapshots at major discussion rounds.
+- Rollback and diff view between versions.
+- Timestamped edits.
 
-Optional: show AI agent names near code blocks they generated or modified (read-only tagging).
+### 6. Benchmarking Integration
+- Benchmarking module can be plugged in or exported for test runs.
+- Results stored alongside code solutions.
+- Benchmark logic runs post-iteration.
 
-Each AI agent should be restricted or guided in what part of the file they can modify, depending on the task assigned.
+## Technical Stack
 
-3. Chat + Editor Synchronization
-The chat window and code editor appear side-by-side or in a toggle layout.
+| Component      | Tech / Tool Suggestion           |
+| -------------- | ------------------------------- |
+| Code Editor    | Monaco Editor / VS Code Web      |
+| Backend        | Node.js, FastAPI, or Flask       |
+| Real-time Sync | Socket.IO, Yjs, or Firestore     |
+| Chat System    | Custom UI / OpenAI LLM backend   |
+| Storage        | Firebase, PostgreSQL, MongoDB    |
+| Auth           | Simple session-based system      |
 
-When an AI agent proposes code, it's injected directly into the shared editor rather than posted in the chat.
+## Workflow
 
-The chat history logs the reason/context behind the code change, and links it to the editor update.
+1. **Orchestrator** assigns tasks to agents.
+2. **Agents** propose code, injected into the shared editor.
+3. **Human user** observes, comments, or redirects.
+4. **Final code** is tested/benchmarked.
+5. **Summary agent** documents contributions, trade-offs, and next steps.
 
-4. Human Control Interface
-The human user can:
+## API Endpoints
 
-Approve or reject suggested edits.
+- `/api/chat`: Handles all Anthropic and persona-based calls.
+- `/api/health`: Health check endpoint.
+- `/api/test/anthropic`: Anthropic API test endpoint.
+- GitHub integration for repo content retrieval.
 
-Assign tasks to specific roles via buttons or dropdowns.
+## Persona System Prompts
 
-Pin/save versions of the file.
+- **Orchestrator**: Manages workflow, assigns tasks, and synchronizes agents.
+- **Frontend Developer**: Implements UI, layouts, and client-side logic.
+- **Backend Developer**: Builds server-side logic, APIs, and data handling.
+- **Architect**: Defines software structure, design patterns, and modularity.
+- **Tester**: Writes and validates tests, reviews code for edge cases.
+- **Summary Agent**: Documents contributions and summarizes code changes.
 
-Switch between different rounds or phases of collaboration.
+## Objectives
 
-5. Code Versioning / Snapshots
-Automatic snapshot at each major discussion round (optional but ideal).
+- Prevent messy code sharing via chat-only interactions.
+- Encourage modular, testable, and traceable code contributions.
+- Simulate realistic multi-role collaboration.
+- Support benchmarking and iteration.
 
-Allow rollback or diff view between versions.
+## Deliverables
 
-Timestamped edits.
+- Working prototype of chat+editor interface.
+- Role-based editing and annotation system.
+- API/plugin for benchmarking/test integration.
+- Basic authentication and access control.
+- Setup and deployment documentation.
 
-6. Benchmarking Integration
-Plug-in a benchmarking module or allow export to run tests.
+---
 
-Store results alongside the proposed code solutions.
-
-Benchmark logic should be executed post-iteration, once a round of edits is finalized.
-
-🛠 Technical Stack Suggestions
-Component	Tech / Tool Suggestion
-Code Editor	Monaco Editor OR VS Code Web
-Backend (optional for collab + LLM)	Node.js, FastAPI, or Flask
-Real-time Sync	Socket.IO, Yjs (for CRDT), or Firestore
-Chat System	Custom chat UI OR integrate OpenAI LLM/chat backends
-Storage	Firebase, PostgreSQL, or MongoDB
-Auth / Access	Simple session-based system (basic auth for now)
-
-🎯 Objectives
-Prevent messy code sharing via chat-only interactions.
-
-Encourage modular, testable, and traceable code contributions.
-
-Simulate realistic multi-role collaboration during ideation-to-implementation cycles.
-
-Support structured experimentation and benchmarking based on jointly built code.
-
-🔄 Workflow Summary
-The orchestrator assigns tasks to each agent.
-
-Agents propose code, which is injected directly into the shared editor.
-
-The human user observes, comments, or redirects.
-
-Final code version is tested or benchmarked.
-
-Summary agent documents contributions, trade-offs, and next steps.
-
-📌 Deliverables
-A working prototype of the chat+editor interface.
-
-Clear role-based editing and annotation system.
-
-API or plugin to allow future benchmarking/test integration.
-
-Basic authentication and access control (if needed).
-
-Setup and deployment documentation.
+For more details, see `README.md` and review the backend logic in `server/index.

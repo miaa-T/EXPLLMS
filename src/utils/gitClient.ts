@@ -3,7 +3,7 @@
 
 import * as git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
-import { getFS } from './fsUtils';
+import { getFS, listFiles, readFile } from './fsUtils';
 import { ensureBufferReady } from './bufferPolyfill';
 
 // Debug logging utility
@@ -517,6 +517,116 @@ export async function pushBranch({ branch, token, url, agentId }: { branch: stri
   debugLog(`Starting push for branch: ${branch}`);
   if (agentId) debugLog(`Agent ID: ${agentId}`);
   
+  // Use server-side Git proxy instead of direct browser Git operations
+  try {
+    if (!url) {
+      throw new Error('Repository URL is required for push operation');
+    }
+    
+    debugLog('Using server-side Git proxy for push operation');
+    
+    // Get current files from filesystem to push
+    const fs = await getFS();
+    const files: { [path: string]: string } = {};
+    
+    try {
+      const filePaths = await listFiles();
+      debugLog(`Found ${filePaths.length} files to push:`, filePaths);
+      
+      for (const filePath of filePaths) {
+        try {
+          const content = await readFile(filePath);
+          // Convert absolute path to relative path for GitHub
+          const relativePath = filePath.replace('/repo/', '');
+          files[relativePath] = content;
+          debugLog(`Prepared file for push: ${relativePath} (${content.length} chars)`);
+        } catch (fileError) {
+          debugLog(`Failed to read file ${filePath}:`, fileError);
+        }
+      }
+    } catch (listError) {
+      debugLog('Failed to list files, using empty commit:', listError);
+    }
+    
+    // Get commit message from recent commit or use default
+    let commitMessage = `${agentId || 'System'}: Update ${branch} branch`;
+    try {
+      const commits = await git.log({ fs, dir: DIR, depth: 1 });
+      if (commits.length > 0) {
+        commitMessage = commits[0].commit.message;
+      }
+    } catch (logError) {
+      debugLog('Could not get recent commit message, using default:', logError);
+    }
+    
+    // Get author info
+    let author = { name: 'Multi-Agent System', email: 'agents@multiagent.local' };
+    try {
+      const authorName = await git.getConfig({ fs, dir: DIR, path: 'user.name' });
+      const authorEmail = await git.getConfig({ fs, dir: DIR, path: 'user.email' });
+      if (authorName && authorEmail) {
+        author = { name: authorName, email: authorEmail };
+      }
+    } catch (configError) {
+      debugLog('Could not get git config, using default author:', configError);
+    }
+    
+    // Prepare commit data
+    const commitData = {
+      message: commitMessage,
+      files: files
+    };
+    
+    debugLog('Sending push request to server proxy...', {
+      repoUrl: url,
+      branch,
+      filesCount: Object.keys(files).length,
+      commitMessage
+    });
+    
+    // Use server-side proxy to push to GitHub
+    const response = await fetch('/api/git/push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        repoUrl: url,
+        branch,
+        token,
+        commits: [commitData],
+        author
+      })
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(errorData.details || errorData.error || 'Push request failed');
+    }
+    
+    const result = await response.json();
+    debugLog('Push completed successfully via server proxy:', result);
+    
+    if (!result.success) {
+      throw new Error(result.message || 'Push failed on server');
+    }
+    
+    endTimer();
+    return result;
+    
+  } catch (err) {
+    debugLog('Push failed:', err);
+    endTimer();
+    throw err;
+  }
+}
+
+// Fallback: Direct Git push (for when server proxy is not available)
+export async function pushBranchDirect({ branch, token, url, agentId }: { branch: string; token: string; url?: string; agentId?: string }) {
+  const endTimer = timeLog(`Direct push branch ${branch}`);
+  debugLog(`Starting direct push for branch: ${branch} (fallback method)`);
+  if (agentId) debugLog(`Agent ID: ${agentId}`);
+  
   let fs: any;
   try {
     fs = await getFS();
@@ -545,75 +655,24 @@ export async function pushBranch({ branch, token, url, agentId }: { branch: stri
       await git.addRemote({ fs, dir: DIR, remote: 'origin', url });
     }
     
-    // Check if branch exists on remote
-    debugLog('Checking if branch exists on remote...');
-    let branchExistsOnRemote = false;
-    try {
-      const remoteBranches = await git.listBranches({ fs, dir: DIR, remote: 'origin' });
-      branchExistsOnRemote = remoteBranches.includes(branch);
-      debugLog(`Branch ${branch} exists on remote: ${branchExistsOnRemote}`);
-    } catch (remoteCheckError) {
-      debugLog('Could not check remote branches, assuming first push:', remoteCheckError);
-    }
-    
-    let pushOptions: any = {
+    // This will likely fail due to CORS, but we keep it as fallback
+    const result = await git.push({
       fs,
       http,
       dir: DIR,
       remote: 'origin',
       ref: branch,
-      onAuth: () => {
-        debugLog('Push auth requested');
-        return { username: token, password: '' };
-      },
-      onMessage: (message: string) => {
-        debugLog(`Push message: ${message}`);
-      },
-      onProgress: (progress: any) => {
-        debugLog(`Push progress:`, progress);
-      },
-    };
+      onAuth: () => ({ username: token, password: '' })
+    });
     
-    // Add URL as fallback if remote is not properly configured
-    if (url && remotes.length === 0) {
-      pushOptions.url = url;
-      delete pushOptions.remote;
-      debugLog('Using URL instead of remote for push');
-    }
-    
-    // For new branches, we need to set upstream
-    if (!branchExistsOnRemote) {
-      debugLog('Branch does not exist on remote, setting upstream...');
-      pushOptions.remoteRef = branch;
-    }
-    
-    try {
-      debugLog('Attempting push...');
-      const result = await git.push(pushOptions);
-      debugLog('Push completed successfully:', result);
-      endTimer();
-      return result;
-    } catch (firstPushError: any) {
-      debugLog('Push failed, trying alternative approaches:', firstPushError);
-      
-      // If it's a "Could not find" error, try with force and remoteRef
-      if (firstPushError.message && firstPushError.message.includes('Could not find')) {
-        debugLog('Branch not found on remote, trying with force and remoteRef...');
-        pushOptions.force = true;
-        pushOptions.remoteRef = branch;
-        debugLog('Retrying push with force flag...');
-        const result = await git.push(pushOptions);
-        debugLog('Force push completed successfully:', result);
-        endTimer();
-        return result;
-      } else {
-        throw firstPushError;
-      }
-    }
-  } catch (err) {
-    debugLog('Push failed:', err);
+    debugLog('Direct push completed successfully:', result);
     endTimer();
-    throw err;
+    return result;
+    
+  } catch (err) {
+    debugLog('Direct push failed (expected due to CORS):', err);
+    endTimer();
+    throw new Error('Direct push failed due to browser CORS restrictions. Server proxy is required.');
   }
 }
 

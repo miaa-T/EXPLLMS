@@ -189,6 +189,10 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       debugLog('Starting push to GitHub...');
       const pushUrl = repoUrl || (owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined);
       
+      if (!pushUrl) {
+        throw new Error('Repository URL is required for push operation');
+      }
+      
       // Extract agent ID for proper push handling
       const agentId = agentBranch.includes('-') ? agentBranch.split('-')[0] : agentBranch;
       await pushBranch({ branch: agentBranch, token, url: pushUrl, agentId });
@@ -197,8 +201,12 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       setShowSuccess(true);
     } catch (err: any) {
       debugLog('Push failed:', err);
-      // Enhancement 1: Better error messages for buffer issues
-      if (err.message && err.message.includes('Buffer')) {
+      // Better error messages for different types of failures
+      if (err.message && err.message.includes('CORS')) {
+        setStatus('CORS Error: Using server proxy for GitHub operations. ' + err.message);
+      } else if (err.message && err.message.includes('Failed to fetch')) {
+        setStatus('Network Error: Check your internet connection and GitHub token. ' + err.message);
+      } else if (err.message && err.message.includes('Buffer')) {
         setStatus('Buffer Error: Please refresh the page and try again. ' + err.message);
       } else {
         setStatus('Error: ' + (err.message || String(err)));
@@ -254,6 +262,11 @@ export const CommitPushPanel: React.FC<CommitPushPanelProps> = ({
       // Step 3: Push to remote
       setStatus('Pushing to GitHub...');
       const pushUrl = repoUrl || (owner && repo ? `https://github.com/${owner}/${repo}.git` : undefined);
+      
+      if (!pushUrl) {
+        throw new Error('Repository URL is required for push operation');
+      }
+      
       await pushBranch({ branch: agentBranch, token, url: pushUrl, agentId });
       debugLog('Push successful');
       

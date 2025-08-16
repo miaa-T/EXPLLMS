@@ -11,6 +11,212 @@ app.use(cors());
 app.use(express.json());
 const PORT = process.env.PORT || 5001;
 
+// Git proxy endpoints for handling GitHub operations
+app.post('/api/git/push', async (req, res) => {
+  try {
+    const { repoUrl, branch, token, commits, author } = req.body;
+    
+    if (!repoUrl || !branch || !token || !commits || !author) {
+      return res.status(400).json({ error: 'Missing required parameters' });
+    }
+
+    console.log(`[Git Proxy] Push request for ${repoUrl}, branch: ${branch}`);
+    
+    // Extract owner and repo from URL
+    const urlMatch = repoUrl.match(/github\.com\/([^\/]+)\/([^\/\.]+)/);
+    if (!urlMatch) {
+      return res.status(400).json({ error: 'Invalid GitHub repository URL' });
+    }
+    
+    const [, owner, repo] = urlMatch;
+    
+    // Use GitHub API to create/update files and commit
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `token ${token}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'User-Agent': 'Multi-Agent-Collaboration-App'
+      }
+    });
+    
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`GitHub API error: ${response.status}`);
+    }
+    
+    // Get current branch SHA or create branch
+    let branchSha;
+    try {
+      const branchResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${branch}`, {
+        headers: {
+          'Authorization': `token ${token}`,
+          'Accept': 'application/vnd.github.v3+json',
+          'User-Agent': 'Multi-Agent-Collaboration-App'
+        }
+      });
+      
+      if (branchResponse.ok) {
+        const branchData = await branchResponse.json();
+        branchSha = branchData.object.sha;
+      } else {
+        // Branch doesn't exist, get main/master SHA to create from
+        const mainResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/main`, {
+          headers: {
+            'Authorization': `token ${token}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'User-Agent': 'Multi-Agent-Collaboration-App'
+          }
+        });
+        
+        if (mainResponse.ok) {
+          const mainData = await mainResponse.json();
+          branchSha = mainData.object.sha;
+        } else {
+          // Try master branch
+          const masterResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/refs/heads/master`, {
+            headers: {
+              'Authorization': `token ${token}`,
+              'Accept': 'application/vnd.github.v3+json',
+              'User-Agent': 'Multi-Agent-Collaboration-App'
+            }
+          });
+          
+          if (masterResponse.ok) {
+            const masterData = await masterResponse.json();
+            branchSha = masterData.object.sha;
+          } else {
+            throw new Error('Could not find base branch (main or master)');
+          }
+        }
+      }
+    } catch (branchError) {
+      console.error('Branch check error:', branchError);
+      throw new Error(`Failed to check/create branch: ${branchError.message}`);
+    }
+    
+    // Process commits - for now, we'll create files directly
+    const results = [];
+    for (const commit of commits) {
+      for (const [filePath, content] of Object.entries(commit.files)) {
+        try {
+          // Check if file exists
+          let fileSha;
+          try {
+            const fileResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${filePath}?ref=${branch}`, {
+              headers: {
+                'Authorization': `token ${token}`,
+                'Accept': 'application/vnd.github.v3+json',
+                'User-Agent': 'Multi-Agent-Collaboration-App'
+              }
+            });
+            
+            if (fileResponse.ok) {
+              const fileData = await fileResponse.json();
+              fileSha = fileData.sha;
+            }
+          } catch (fileCheckError) {
+            // File doesn't exist, that's okay
+          }
+          
+          // Create or update file
+          const filePayload = {
+            message: commit.message,
+            content: Buffer.from(content).toString('base64'),
+            branch: branch,
+            author: {
+              name: author.name,
+              email: author.email
+            }
+          };
+          
+          if (fileSha) {
+            filePayload.sha = fileSha;
+          }
+          
+          const updateResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`, {
+            method: 'PUT',
+            headers: {
+              'Authorization': `token ${token}`,
+              'Accept': 'application/vnd.github.v3+json',
+              'User-Agent': 'Multi-Agent-Collaboration-App',
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(filePayload)
+          });
+          
+          if (!updateResponse.ok) {
+            const errorData = await updateResponse.text();
+            throw new Error(`Failed to update ${filePath}: ${updateResponse.status} - ${errorData}`);
+          }
+          
+          const updateData = await updateResponse.json();
+          results.push({
+            file: filePath,
+            sha: updateData.content.sha,
+            status: fileSha ? 'updated' : 'created'
+          });
+          
+        } catch (fileError) {
+          console.error(`Error processing file ${filePath}:`, fileError);
+          results.push({
+            file: filePath,
+            error: fileError.message,
+            status: 'failed'
+          });
+        }
+      }
+    }
+    
+    res.json({
+      success: true,
+      branch,
+      results,
+      message: `Successfully pushed ${results.filter(r => r.status !== 'failed').length} files to ${branch} branch`
+    });
+    
+  } catch (error) {
+    console.error('Git push proxy error:', error);
+    res.status(500).json({ 
+      error: 'Push failed', 
+      details: error.message,
+      success: false
+    });
+  }
+});
+
+// Get repository contents
+app.post('/api/git/contents', async (req, res) => {
+  try {
+    const { repoUrl, token, path = '', branch = 'main' } = req.body;
+    
+    const urlMatch = repoUrl.match(/github\.com\/([^\/]+)\/([^\/\.]+)/);
+    if (!urlMatch) {
+      return res.status(400).json({ error: 'Invalid GitHub repository URL' });
+    }
+    
+    const [, owner, repo] = urlMatch;
+    
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${branch}`, {
+      headers: {
+        'Authorization': `token ${token}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'User-Agent': 'Multi-Agent-Collaboration-App'
+      }
+    });
+    
+    if (!response.ok) {
+      throw new Error(`GitHub API error: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    res.json(data);
+    
+  } catch (error) {
+    console.error('Git contents error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 
 // All Anthropic and persona-based calls should now use /api/chat
 
