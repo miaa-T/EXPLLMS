@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { GitHubRepoInitPanel } from './components/GitHubRepoInitPanel';
 import { useCollaboration } from './hooks/useCollaboration';
@@ -7,8 +7,10 @@ import { CodeEditor } from './components/CodeEditor';
 import { ChatInterface } from './components/ChatInterface';
 import { AgentPanel } from './components/AgentPanel';
 import { VersionControl } from './components/VersionControl';
+import { MultiFileEditor } from './components/MultiFileEditor';
 import { Code, MessageSquare, Users, GitBranch } from 'lucide-react';
 import { CommitPushPanel } from './components/CommitPushPanel';
+import { useMultiFileProject } from './hooks/useMultiFileProject';
 
 // Removed GitInitPanel and AgentBranchPanel
 import { extractTaskAssignment } from './utils/anthropic';
@@ -56,6 +58,10 @@ function App() {
   const [repoName, setRepoName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [selectedAgentForVC, setSelectedAgentForVC] = useState<string | null>(null);
+
+  // Multi-file project management
+  const multiFileProject = useMultiFileProject();
+  const [useMultiFileMode, setUseMultiFileMode] = useState(true);
 
   useEffect(() => {
     debugLog('App component mounted, checking for stored LLM config...');
@@ -168,6 +174,17 @@ function App() {
     debugLog('Closing commit modal without committing');
     setShowCommitModal(false);
   };
+
+  // Handle multi-file editor operations
+  const handleMultiFileContentChange = useCallback((fileId: string, content: string) => {
+    multiFileProject.updateFileContent(fileId, content);
+  }, [multiFileProject]);
+
+  const handleMultiFileRun = useCallback((fileId: string, content: string) => {
+    // For now, use the same run logic as the single-file editor
+    setOutput('Running multi-file code...');
+    // TODO: Implement multi-file execution logic
+  }, []);
 
   // Handler for when commit is completed
   const handleCommitCompleted = () => {
@@ -334,21 +351,30 @@ function App() {
       <div className="flex-1 flex overflow-hidden">
         {/* Left Panel - Code Editor */}
         <div className="flex-1 flex flex-col">
-          <CodeEditor
-            files={files}
-            activeFileId={activeFileId}
-            onActiveFileChange={setActiveFileId}
-            onContentChange={updateFileContent}
-            onAddFile={addFile}
-            edits={edits}
-            agents={agents}
-            output={output}
-            setOutput={setOutput}
-            onApproveEdit={approveEdit}
-            onRejectEdit={rejectEdit}
-            onCommentOnEdit={commentOnEdit}
-            onPushEditToBranch={pushEditToBranch}
-          />
+          {useMultiFileMode ? (
+            <MultiFileEditor
+              onContentChange={handleMultiFileContentChange}
+              onRunCode={handleMultiFileRun}
+              className="flex-1"
+            />
+          ) : (
+            <CodeEditor
+              files={files}
+              activeFileId={activeFileId}
+              onActiveFileChange={setActiveFileId}
+              onContentChange={updateFileContent}
+              onAddFile={addFile}
+              edits={edits}
+              agents={agents}
+              output={output}
+              setOutput={setOutput}
+              onApproveEdit={approveEdit}
+              onRejectEdit={rejectEdit}
+              onCommentOnEdit={commentOnEdit}
+              onPushEditToBranch={pushEditToBranch}
+            />
+          )}
+          
           {/* Commit & Push Panel as Modal */}
           {showCommitModal && (
             <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
@@ -373,10 +399,12 @@ function App() {
             </div>
           )}
           {/* Version Control */}
-          <VersionControl
-            snapshots={snapshots}
-            onCreateSnapshot={createSnapshot}
-          />
+          {!useMultiFileMode && (
+            <VersionControl
+              snapshots={snapshots}
+              onCreateSnapshot={createSnapshot}
+            />
+          )}
         </div>
 
         {/* Middle Panel - Chat */}

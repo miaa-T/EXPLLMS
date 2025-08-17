@@ -3,6 +3,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import filesRouter from './routes/files.js';
 
 dotenv.config();
 
@@ -10,6 +11,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 const PORT = process.env.PORT || 5001;
+
+// File management routes
+app.use('/api', filesRouter);
 
 // Git proxy endpoints for handling GitHub operations
 app.post('/api/git/push', async (req, res) => {
