@@ -1,11 +1,20 @@
 
 import { useState, useCallback } from 'react';
+import { FileNode } from '../types/project';
 import { listFiles, readFile, writeFile } from '../utils/fsUtils';
 import { callAnthropic } from '../utils/anthropic';
 import { createAgentBranch, commitAll, pushBranch, checkoutBranch } from '../utils/gitClient';
 import { AIAgent, CodeFile, CodeEdit, ChatMessage, Task, ProjectSnapshot } from '../types';
 
 // Debug logging utility
+interface FileOperation {
+  type: 'create' | 'update' | 'delete' | 'move';
+  path: string;
+  newPath?: string;
+  content?: string;
+  reason: string;
+}
+
 function debugLog(message: string, data?: any) {
   console.log(`[Collaboration Debug] ${message}`, data || '');
 }
@@ -331,6 +340,191 @@ export const useCollaboration = () => {
   }, [edits, agents, files, addMessage]);
 
   // Process next task for agent (FIFO)
+  // Enhanced AI contribution with file operations support
+  const parseFileOperations = (aiResponse: string): FileOperation[] => {
+    const operations: FileOperation[] = [];
+    
+    // Look for file operation blocks in the AI response - improved regex
+    const fileOpRegex = /```file-operation\s*\n([\s\S]*?)\n```/g;
+    let match;
+    
+    while ((match = fileOpRegex.exec(aiResponse)) !== null) {
+      try {
+        const jsonStr = match[1].trim();
+        console.log('[parseFileOperations] Attempting to parse:', jsonStr);
+        const opData = JSON.parse(jsonStr);
+        if (opData.type && opData.path && opData.reason) {
+          console.log('[parseFileOperations] Valid operation found:', opData);
+          operations.push(opData);
+        } else {
+          console.log('[parseFileOperations] Invalid operation - missing required fields:', opData);
+        }
+      } catch (e) {
+        console.log('[parseFileOperations] Failed to parse file operation:', match[1], 'Error:', e);
+      }
+    }
+    
+    console.log('[parseFileOperations] Total operations found:', operations.length);
+    return operations;
+  };
+
+  const executeFileOperations = async (operations: FileOperation[], agentId: string) => {
+    console.log('[executeFileOperations] Starting execution of', operations.length, 'operations');
+    const results: string[] = [];
+    
+    for (const op of operations) {
+      console.log('[executeFileOperations] Executing operation:', op);
+      try {
+        switch (op.type) {
+          case 'create':
+            if (op.content) {
+              console.log('[executeFileOperations] Creating file:', op.path);
+              // Determine language from file extension
+              const ext = op.path.split('.').pop() || '';
+              const languageMap: { [key: string]: string } = {
+                js: 'javascript',
+                jsx: 'javascript',
+                ts: 'typescript',
+                tsx: 'typescript',
+                py: 'python',
+                css: 'css',
+                html: 'html',
+                json: 'json',
+                md: 'markdown',
+              };
+              
+              // Ensure proper path formatting
+              const fullPath = op.path.startsWith('/repo/') ? op.path : `/repo/${op.path}`;
+              
+              const newFile = {
+                id: fullPath,
+                name: op.path.split('/').pop() || op.path,
+                language: languageMap[ext] || 'javascript',
+                content: op.content,
+                path: fullPath,
+              };
+              
+              console.log('[executeFileOperations] Adding file to state:', newFile);
+              addFile(newFile);
+              
+              try {
+                await writeFile(newFile.path, op.content);
+                console.log('[executeFileOperations] File written to filesystem:', newFile.path);
+              } catch (writeError) {
+                console.log('[executeFileOperations] Failed to write to filesystem:', writeError);
+                // Continue anyway - file is in memory
+              }
+              
+              // Set the newly created file as active if it's the first one
+              if (operations.indexOf(op) === 0) {
+                setTimeout(() => {
+                  setActiveFileId(fullPath);
+                  console.log('[executeFileOperations] Set active file to:', fullPath);
+                }, 100);
+              }
+              
+              results.push(`✅ Created: ${op.path}`);
+            } else {
+              console.log('[executeFileOperations] Create operation missing content:', op);
+              results.push(`❌ Create failed - no content: ${op.path}`);
+            }
+            break;
+            
+          case 'update':
+            if (op.content) {
+              console.log('[executeFileOperations] Updating file:', op.path);
+              const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
+              const existingFile = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+              
+              if (existingFile) {
+                console.log('[executeFileOperations] Found existing file to update:', existingFile.path);
+                setFiles(prev => prev.map(f => 
+                  f.id === existingFile.id ? { ...f, content: op.content! } : f
+                ));
+                
+                try {
+                  await writeFile(existingFile.path, op.content);
+                  console.log('[executeFileOperations] File updated in filesystem:', existingFile.path);
+                } catch (writeError) {
+                  console.log('[executeFileOperations] Failed to update in filesystem:', writeError);
+                }
+                
+                results.push(`✅ Updated: ${op.path}`);
+              } else {
+                console.log('[executeFileOperations] File not found for update. Available files:', files.map(f => f.path));
+                results.push(`❌ File not found for update: ${op.path}`);
+              }
+            } else {
+              results.push(`❌ Update failed - no content: ${op.path}`);
+            }
+            break;
+            
+          case 'move':
+            if (op.newPath) {
+              console.log('[executeFileOperations] Moving file:', op.path, '→', op.newPath);
+              const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
+              const existingFile = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+              
+              if (existingFile) {
+                const newPath = op.newPath.startsWith('/repo/') ? op.newPath : `/repo/${op.newPath}`;
+                const newName = op.newPath.split('/').pop() || op.newPath;
+                
+                console.log('[executeFileOperations] Moving file from', existingFile.path, 'to', newPath);
+                
+                // Update file in state
+                setFiles(prev => prev.map(f => 
+                  f.id === existingFile.id 
+                    ? { ...f, path: newPath, name: newName, id: newPath }
+                    : f
+                ));
+                
+                try {
+                  // Write to new location
+                  await writeFile(newPath, existingFile.content);
+                  console.log('[executeFileOperations] File moved in filesystem');
+                } catch (writeError) {
+                  console.log('[executeFileOperations] Failed to move in filesystem:', writeError);
+                }
+                
+                results.push(`✅ Moved: ${op.path} → ${op.newPath}`);
+              } else {
+                console.log('[executeFileOperations] File not found for move. Available files:', files.map(f => f.path));
+                results.push(`❌ File not found for move: ${op.path}`);
+              }
+            } else {
+              results.push(`❌ Move failed - no target path: ${op.path}`);
+            }
+            break;
+            
+          case 'delete':
+            console.log('[executeFileOperations] Deleting file:', op.path);
+            const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
+            const fileToDelete = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+            
+            if (fileToDelete) {
+              console.log('[executeFileOperations] Found file to delete:', fileToDelete.path);
+              setFiles(prev => prev.filter(f => f.id !== fileToDelete.id));
+              results.push(`✅ Deleted: ${op.path}`);
+            } else {
+              console.log('[executeFileOperations] File not found for deletion. Available files:', files.map(f => f.path));
+              results.push(`❌ File not found for deletion: ${op.path}`);
+            }
+            break;
+            
+          default:
+            console.log('[executeFileOperations] Unknown operation type:', op.type);
+            results.push(`❌ Unknown operation: ${op.type} ${op.path}`);
+        }
+      } catch (error) {
+        console.log('[executeFileOperations] Error executing operation:', error);
+        results.push(`❌ Error with ${op.type} ${op.path}: ${error}`);
+      }
+    }
+    
+    console.log('[executeFileOperations] Execution complete. Results:', results);
+    return results;
+  };
+
   const processNextTaskForAgent = useCallback((agentId: string) => {
     setTaskQueue(prev => {
       const agentTasks = prev.filter(t => t.assignedTo === agentId && t.status === 'pending');
@@ -444,6 +638,7 @@ export const useCollaboration = () => {
     // Enhancement 3: Include task context and requirements
     const contextMessage = `You are a ${agent.name} (${agent.role}).
 
+
 Your assigned task: ${actualTaskDescription}
 
 Current file: ${activeFile.name}
@@ -452,6 +647,10 @@ Current file content:
 ${activeFile.content}
 
 Project files: ${files.map(f => f.path).join(', ')}
+Current project structure:
+${files.map(f => `- ${f.path} (${f.language})`).join('\n')}
+
+Total files in project: ${files.length}
 Available files context: ${files.map(f => `${f.name} (${f.language})`).join(', ')}
 
 CONTEXT: You are working on an existing codebase. Your goal is to ENHANCE and IMPROVE the existing code, not replace it entirely.
@@ -464,6 +663,35 @@ ANALYSIS INSTRUCTIONS:
 5. Consider the overall project architecture and file relationships
 
 IMPORTANT INSTRUCTIONS:
+
+FOR ARCHITECTURAL CHANGES (like MVC restructuring):
+You can propose comprehensive file operations using this format:
+
+\`\`\`file-operation
+{
+  "type": "create",
+  "path": "controllers/UserController.js",
+  "content": "// Controller code here\\nclass UserController {\\n  // methods\\n}\\n\\nmodule.exports = UserController;",
+  "reason": "Create user controller for MVC pattern"
+}
+\`\`\`
+
+\`\`\`file-operation
+{
+  "type": "move", 
+  "path": "app.js",
+  "newPath": "views/app.js",
+  "reason": "Move app logic to views directory"
+}
+\`\`\`
+
+Available operations: "create", "update", "move", "delete"
+- Use "create" to make new files with full content
+- Use "update" to replace entire file content  
+- Use "move" to relocate files to new paths
+- Use "delete" to remove unnecessary files
+
+FOR SIMPLE CODE CHANGES:
 1. Provide code that ENHANCES the existing functionality
 2. Use // for single-line comments (NOT ''' or /* */)
 3. Use /* */ for multi-line comments if needed
@@ -480,7 +708,12 @@ Reason: Brief explanation of the enhancement
 ROLE-SPECIFIC FOCUS:
 ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structure, styling, and user interactions' :
   agent.role === 'backend' ? '- Focus on API design, data handling, performance, and server-side logic' :
-  agent.role === 'architect' ? '- Focus on code structure, design patterns, modularity, and scalability' : '- Focus on testing, error handling, edge cases, and code quality'}`;
+  agent.role === 'architect' ? `- Focus on code structure, design patterns, modularity, and scalability
+  - For MVC requests: Create proper directory structure (models/, views/, controllers/)
+  - Separate concerns by moving code to appropriate files
+  - Create index files for clean imports
+  - Suggest file deletions if code is moved elsewhere` : 
+  '- Focus on testing, error handling, edge cases, and code quality'}`;
 
     const userMessage = {
       sender: 'user',
@@ -508,6 +741,20 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
         responsesLength: result.responses?.length || 0
       });
       
+      // Check for file operations first
+      let fullResponse = '';
+      if (result.responses && Array.isArray(result.responses)) {
+        const agentResp = result.responses.find((r: any) => r.model === agent.role);
+        fullResponse = agentResp?.content || result.content || '';
+      } else {
+        fullResponse = result.content || '';
+      }
+      
+      console.log('[simulateAIContribution] Full AI response:', fullResponse);
+      
+      const fileOperations = parseFileOperations(fullResponse);
+      console.log('[simulateAIContribution] Parsed file operations:', fileOperations);
+      
       // Try to split code and reason if possible
       let codeChanges = '';
       let reason = 'AI-generated code change';
@@ -520,6 +767,31 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
         }
       }
       if (!codeChanges && result.content) codeChanges = result.content;
+      
+      // If we have file operations, execute them
+      if (fileOperations.length > 0) {
+        console.log('[useCollaboration] Executing file operations:', fileOperations);
+        const operationResults = await executeFileOperations(fileOperations, agentId);
+        
+        addMessage({
+          agentId,
+          content: `I've restructured the project:\n\n${operationResults.join('\n')}\n\nFile operations completed for: ${actualTaskDescription}`,
+          type: 'message',
+        });
+        
+        // Mark task as completed for file operations
+        if (targetTask) {
+          setTasks(prev => prev.map(t => 
+            t.id === targetTask!.id ? { ...t, status: 'completed' } : t
+          ));
+        }
+        
+        console.log('[useCollaboration] File operations completed successfully');
+        setIsCollaborating(false);
+        return;
+      } else {
+        console.log('[useCollaboration] No file operations found, proceeding with regular code edit');
+      }
       
       console.log('[useCollaboration] Extracted code changes length:', codeChanges.length);
       

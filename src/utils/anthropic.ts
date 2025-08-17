@@ -51,7 +51,7 @@ export async function extractTaskAssignment({ message, config }: { message: stri
   Agent assignment rules:
   - UI, forms, components, styling, user interface → "frontend-dev"
   - API, database, server logic, backend functionality → "backend-dev"
-  - Code structure, architecture, design patterns → "architect"
+  - Code structure, architecture, design patterns, MVC, file organization, project restructuring → "architect"
   - Testing, validation, error handling, quality → "tester"
   
   Respond ONLY in this JSON format:

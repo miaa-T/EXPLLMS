@@ -74,6 +74,10 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   const [selectedEdit, setSelectedEdit] = useState<CodeEdit | null>(null);
   const [isProcessingEdit, setIsProcessingEdit] = useState(false);
 
+  // View mode state - 'code', 'preview', or 'split'
+  const [viewMode, setViewMode] = useState<'code' | 'preview' | 'split'>('code');
+  const [previewContent, setPreviewContent] = useState('');
+  const previewRef = useRef<HTMLIFrameElement>(null);
   // Use prop files if provided, otherwise use internal file management
   const useExternalFiles = propFiles.length > 0;
   const currentFiles = useExternalFiles ? propFiles : openFiles;
@@ -519,6 +523,149 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
     }
   };
 
+  // Enhanced run code with preview
+  const handleRunCode = () => {
+    if (!activeFile) return;
+    
+    console.log('[MultiFileEditor] Running code for:', activeFile.name);
+    
+    const lang = activeFile.language;
+    
+    // For HTML files, show directly in preview
+    if (lang === 'html') {
+      console.log('[MultiFileEditor] HTML file detected, setting preview content');
+      setPreviewContent(activeFile.content);
+      setViewMode('preview');
+      if (setOutput) setOutput('HTML file loaded in preview');
+      return;
+    }
+    
+    // For JS/TS files, create a complete HTML page
+    if (['javascript', 'typescript', 'jsx', 'tsx'].includes(lang)) {
+      const isReact = /export\s+default\s+function|export\s+default\s+class|export\s+default\s+\w+|export\s*{\s*\w+\s+as\s+default\s*}/.test(activeFile.content) && 
+                     (/[<(]\s*\w+\s*[/>]/.test(activeFile.content) || /from ['"]react['"]/.test(activeFile.content) || /React\./.test(activeFile.content) || /jsx|tsx/.test(lang));
+      
+      if (isReact) {
+        // For React components, create a simple HTML wrapper
+        const htmlContent = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>React Component Preview</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        ${activeFile.content}
+        
+        // Try to render the component
+        const container = document.getElementById('root');
+        if (container) {
+            try {
+                // Look for default export or any function component
+                const componentNames = ['App', 'Component', 'Main'];
+                let ComponentToRender = null;
+                
+                for (const name of componentNames) {
+                    if (typeof window[name] === 'function') {
+                        ComponentToRender = window[name];
+                        break;
+                    }
+                }
+                
+                if (ComponentToRender) {
+                    ReactDOM.render(React.createElement(ComponentToRender), container);
+                } else {
+                    container.innerHTML = '<div class="container"><h2>React Component</h2><p>Component loaded but could not auto-render. Make sure to export your component.</p></div>';
+                }
+            } catch (error) {
+                container.innerHTML = '<div class="container"><h2>Error</h2><p>' + error.message + '</p></div>';
+            }
+        }
+    </script>
+</body>
+</html>`;
+        setPreviewContent(htmlContent);
+        setViewMode('preview');
+        if (setOutput) setOutput('React component loaded in preview');
+      } else {
+        // For regular JavaScript, create HTML with script execution
+        const htmlContent = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JavaScript Preview</title>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 20px; 
+            background: #f5f5f5; 
+            color: #333;
+        }
+        .container { 
+            max-width: 800px; 
+            margin: 0 auto; 
+            background: white; 
+            padding: 20px; 
+            border-radius: 8px; 
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1); 
+        }
+        .console-output {
+            background: #1e1e1e;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 5px;
+            font-family: 'Courier New', monospace;
+            margin-top: 20px;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>JavaScript Application</h2>
+        <div id="app-content"></div>
+        <div class="console-output" id="console-output">Console Output:\n</div>
+    </div>
+    
+    <script>
+        // Capture console output
+        const consoleOutput = document.getElementById('console-output');
+        const originalLog = console.log;
+        console.log = function(...args) {
+            consoleOutput.textContent += args.join(' ') + '\\n';
+            originalLog.apply(console, arguments);
+        };
+        
+        // Execute the code
+        try {
+            ${activeFile.content}
+        } catch (error) {
+            consoleOutput.textContent += 'Error: ' + error.message + '\\n';
+        }
+    </script>
+</body>
+</html>`;
+        setPreviewContent(htmlContent);
+        setViewMode('preview');
+        if (setOutput) setOutput('JavaScript code executed in preview');
+      }
+    } else {
+      // For other file types, just run the original logic
+      onRunCode(activeFile.id, activeFile.content);
+    }
+  };
   // Get file icon
   const getFileIcon = (fileName: string) => {
     const ext = fileName.split('.').pop()?.toLowerCase();
@@ -537,251 +684,285 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
 
   return (
     <div className={`flex h-full bg-gray-900 ${className}`}>
-      {/* Pending Edits Bar */}
-      {pendingEdits.length > 0 && (
-        <div className="absolute top-0 left-0 right-0 bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between z-50">
-          <div className="flex items-center space-x-2">
-            <span className="font-medium">{pendingEdits.length} pending edit{pendingEdits.length !== 1 ? 's' : ''}</span>
-            <span>•</span>
-            <span>Click on agent buttons to review changes</span>
-          </div>
-          <div className="flex items-center space-x-2">
-            {pendingEdits.map((edit, index) => {
-              const agent = agents.find(a => a.id === edit.agentId);
-              return (
+      {/* File Explorer - always on the left */}
+      <div className="w-64 bg-gray-800 border-r border-gray-700">
+        {useExternalFiles ? (
+          <div className="h-full">
+            {/* Simple file list for external files */}
+            <div className="p-3 border-b border-gray-700">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-semibold text-gray-300">Files</h3>
                 <button
-                  key={edit.id}
                   onClick={() => {
-                    console.log('[MultiFileEditor] Edit review button clicked:', edit.id);
-                    setSelectedEdit(edit);
+                    const fileName = prompt('Enter file name (e.g., component.jsx):');
+                    if (fileName && propOnAddFile) {
+                      const extension = fileName.split('.').pop() || 'txt';
+                      const languageMap: { [key: string]: string } = {
+                        js: 'javascript',
+                        jsx: 'javascript',
+                        ts: 'typescript',
+                        tsx: 'typescript',
+                        py: 'python',
+                        css: 'css',
+                        html: 'html',
+                        json: 'json',
+                        md: 'markdown',
+                      };
+                      const newFile = {
+                        id: fileName,
+                        name: fileName,
+                        language: languageMap[extension] || 'javascript',
+                        content: `// New file: ${fileName}\n`,
+                        path: `/repo/${fileName}`,
+                      };
+                      propOnAddFile(newFile);
+                    }
                   }}
-                  className="flex items-center space-x-1 px-2 py-1 bg-yellow-700 hover:bg-yellow-800 rounded text-xs transition-colors"
-                  title={`Review ${agent?.name}'s suggestion: ${edit.reason}`}
+                  className="p-1 hover:bg-gray-700 rounded text-gray-400 hover:text-gray-200"
+                  title="New File"
                 >
-                  <div
-                    className="w-3 h-3 rounded-full"
-                    style={{ backgroundColor: agent?.color }}
-                  />
-                  <span>{agent?.name}</span>
-                  <MessageSquare size={12} />
+                  <FileText size={16} />
                 </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Edit Approval Modal */}
-      {selectedEdit && (
-        <EditApprovalModal
-          edit={selectedEdit}
-          agent={agents.find(a => a.id === selectedEdit.agentId)!}
-          onApprove={() => handleApproveEdit(selectedEdit)}
-          onReject={() => handleRejectEdit(selectedEdit)}
-          onComment={(comment) => handleCommentOnEdit(selectedEdit, comment)}
-          onPushToBranch={() => handlePushToBranch(selectedEdit)}
-          onClose={() => setSelectedEdit(null)}
-          isProcessing={isProcessingEdit}
-        />
-      )}
-
-      {/* File Explorer */}
-      {showExplorer && (
-        <div className="w-64 bg-gray-800 border-r border-gray-700">
-          {useExternalFiles ? (
-            <div className="h-full">
-              {/* Simple file list for external files */}
-              <div className="p-3 border-b border-gray-700">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-semibold text-gray-300">Files</h3>
-                  <button
-                    onClick={() => {
-                      const fileName = prompt('Enter file name (e.g., component.jsx):');
-                      if (fileName && propOnAddFile) {
-                        const extension = fileName.split('.').pop() || 'txt';
-                        const languageMap: { [key: string]: string } = {
-                          js: 'javascript',
-                          jsx: 'javascript',
-                          ts: 'typescript',
-                          tsx: 'typescript',
-                          py: 'python',
-                          css: 'css',
-                          html: 'html',
-                          json: 'json',
-                          md: 'markdown',
-                        };
-                        
-                        const newFile = {
-                          id: fileName,
-                          name: fileName,
-                          language: languageMap[extension] || 'javascript',
-                          content: `// New file: ${fileName}\n`,
-                          path: `/repo/${fileName}`,
-                        };
-                        
-                        propOnAddFile(newFile);
-                      }
-                    }}
-                    className="p-1 hover:bg-gray-700 rounded text-gray-400 hover:text-gray-200"
-                    title="New File"
-                  >
-                    <FileText size={16} />
-                  </button>
-                </div>
-              </div>
-              
-              <div className="p-2">
-                {propFiles.map(file => (
-                  <div
-                    key={file.id}
-                    className={`flex items-center p-2 rounded cursor-pointer hover:bg-gray-700 ${
-                      currentActiveFileId === file.id ? 'bg-gray-700 text-white' : 'text-gray-300'
-                    }`}
-                    onClick={() => propOnActiveFileChange && propOnActiveFileChange(file.id)}
-                  >
-                    <FileText size={14} className="mr-2" />
-                    <span className="text-sm truncate">{file.name}</span>
-                  </div>
-                ))}
               </div>
             </div>
-          ) : (
-            <FileExplorer
-              onFileSelect={openFile}
-              onFileCreate={handleFileCreate}
-              onFileDelete={handleFileDelete}
-              onFileRename={handleFileRename}
-              onFileMove={handleFileMove}
-              selectedFilePath={activeFileId}
-              className="h-full"
-            />
-          )}
-        </div>
-      )}
+            <div className="p-2">
+              {propFiles.map(file => (
+                <div
+                  key={file.id}
+                  className={`flex items-center p-2 rounded cursor-pointer hover:bg-gray-700 ${
+                    currentActiveFileId === file.id ? 'bg-gray-700 text-white' : 'text-gray-300'
+                  }`}
+                  onClick={() => propOnActiveFileChange && propOnActiveFileChange(file.id)}
+                >
+                  <FileText size={14} className="mr-2" />
+                  <span className="text-sm truncate">{file.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <FileExplorer
+            onFileSelect={openFile}
+            onFileCreate={handleFileCreate}
+            onFileDelete={handleFileDelete}
+            onFileRename={handleFileRename}
+            onFileMove={handleFileMove}
+            selectedFilePath={activeFileId ?? undefined}
+            className="h-full"
+          />
+        )}
+      </div>
 
-      {/* Main Editor Area */}
-      <div className={`flex-1 flex flex-col ${pendingEdits.length > 0 ? 'pt-12' : ''}`}>
-        {/* Tab Bar */}
-        {currentFiles.length > 0 && (
-          <div className="flex items-center bg-gray-800 border-b border-gray-700 overflow-x-auto">
-            {currentFiles.map(file => {
-              const isDirty = useExternalFiles ? false : (file as OpenFile).isDirty;
-              return (
-              <div
-                key={file.id}
-                className={`flex items-center px-3 py-2 border-r border-gray-700 cursor-pointer min-w-0 ${
-                  currentActiveFileId === file.id 
-                    ? 'bg-gray-900 text-white' 
-                    : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
-                }`}
-                onClick={() => {
-                  if (useExternalFiles && propOnActiveFileChange) {
-                    propOnActiveFileChange(file.id);
-                  } else {
-                    setActiveFileId(file.id);
-                  }
-                }}
-              >
-                <span className={`mr-2 ${useExternalFiles ? 'text-gray-500' : getFileStatusColor(file as OpenFile)}`}>
-                  {getFileIcon(file.name)}
-                </span>
-                <span className="truncate text-sm">{file.name}</span>
-                {isDirty && (
-                  <span className="w-2 h-2 bg-orange-500 rounded-full ml-2" />
-                )}
-                {!useExternalFiles && (
+      {/* Main Area: switches between code editor and preview */}
+      <div className="flex-1 flex flex-col">
+        {/* Pending Edits Bar */}
+        {pendingEdits.length > 0 && (
+          <div className="absolute top-0 left-64 right-0 bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between z-50">
+            <div className="flex items-center space-x-2">
+              <span className="font-medium">{pendingEdits.length} pending edit{pendingEdits.length !== 1 ? 's' : ''}</span>
+              <span>•</span>
+              <span>Click on agent buttons to review changes</span>
+            </div>
+            <div className="flex items-center space-x-2">
+              {pendingEdits.map((edit, index) => {
+                const agent = agents.find(a => a.id === edit.agentId);
+                return (
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeFile(file.id);
+                    key={edit.id}
+                    onClick={() => {
+                      console.log('[MultiFileEditor] Edit review button clicked:', edit.id);
+                      setSelectedEdit(edit);
                     }}
-                    className="ml-2 p-0.5 hover:bg-gray-600 rounded"
+                    className="flex items-center space-x-1 px-2 py-1 bg-yellow-700 hover:bg-yellow-800 rounded text-xs transition-colors"
+                    title={`Review ${agent?.name}'s suggestion: ${edit.reason}`}
                   >
-                    <X size={12} />
+                    <div
+                      className="w-3 h-3 rounded-full"
+                      style={{ backgroundColor: agent?.color }}
+                    />
+                    <span>{agent?.name}</span>
+                    <MessageSquare size={12} />
                   </button>
-                )}
-              </div>
-            );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
 
-        {/* Search Bar */}
-        {showSearch && (
-          <div className="bg-gray-800 border-b border-gray-700 p-2">
-            <div className="flex items-center space-x-2">
-              <div className="flex-1 flex items-center space-x-2">
-                <Search size={16} className="text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                  className="flex-1 bg-gray-700 text-white px-2 py-1 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <input
-                  type="text"
-                  placeholder="Replace..."
-                  value={replaceQuery}
-                  onChange={(e) => setReplaceQuery(e.target.value)}
-                  className="flex-1 bg-gray-700 text-white px-2 py-1 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <button
-                  onClick={handleReplace}
-                  className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm"
-                >
-                  <Replace size={14} />
-                </button>
-              </div>
+        {/* Tab Bar and View Mode Toggle */}
+        {currentFiles.length > 0 && (
+          <div className="flex items-center justify-between bg-gray-800 border-b border-gray-700">
+            {/* File Tabs */}
+            <div className="flex items-center overflow-x-auto">
+              {currentFiles.map(file => {
+                const isDirty = useExternalFiles ? false : (file as OpenFile).isDirty;
+                return (
+                  <div
+                    key={file.id}
+                    className={`flex items-center px-3 py-2 border-r border-gray-700 cursor-pointer min-w-0 ${
+                      currentActiveFileId === file.id 
+                        ? 'bg-gray-900 text-white' 
+                        : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+                    }`}
+                    onClick={() => {
+                      if (useExternalFiles && propOnActiveFileChange) {
+                        propOnActiveFileChange(file.id);
+                      } else {
+                        setActiveFileId(file.id);
+                      }
+                    }}
+                  >
+                    <span className={`mr-2 ${useExternalFiles ? 'text-gray-500' : getFileStatusColor(file as OpenFile)}`}>
+                      {getFileIcon(file.name)}
+                    </span>
+                    <span className="truncate text-sm">{file.name}</span>
+                    {isDirty && (
+                      <span className="w-2 h-2 bg-orange-500 rounded-full ml-2" />
+                    )}
+                    {!useExternalFiles && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeFile(file.id);
+                        }}
+                        className="ml-2 p-0.5 hover:bg-gray-600 rounded"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {/* View Mode Toggle */}
+            <div className="flex items-center border-l border-gray-700 ml-4">
               <button
-                onClick={() => setShowSearch(false)}
-                className="p-1 hover:bg-gray-700 rounded"
+                onClick={() => setViewMode('code')}
+                className={`px-3 py-2 text-sm font-medium transition-colors ${
+                  viewMode === 'code' 
+                    ? 'bg-blue-600 text-white' 
+                    : 'text-gray-300 hover:text-white hover:bg-gray-700'
+                }`}
               >
-                <X size={14} className="text-gray-400" />
+                Code
+              </button>
+              <button
+                onClick={() => setViewMode('preview')}
+                className={`px-3 py-2 text-sm font-medium transition-colors ${
+                  viewMode === 'preview' 
+                    ? 'bg-blue-600 text-white' 
+                    : 'text-gray-300 hover:text-white hover:bg-gray-700'
+                }`}
+              >
+                Preview
+              </button>
+              <button
+                onClick={() => setViewMode('split')}
+                className={`px-3 py-2 text-sm font-medium transition-colors ${
+                  viewMode === 'split' 
+                    ? 'bg-blue-600 text-white' 
+                    : 'text-gray-300 hover:text-white hover:bg-gray-700'
+                }`}
+              >
+                Split
               </button>
             </div>
           </div>
         )}
 
-        {/* Editor */}
+        {/* Main Content: switches between code editor and preview */}
         <div className="flex-1 relative">
-          {activeFile ? (
-            <Editor
-              key={activeFile.id}
-              language={activeFile.language}
-              value={activeFile.content}
-              onChange={handleContentChange}
-              onMount={handleEditorDidMount}
-              theme="multi-file-theme"
-              options={{
-                fontSize: 14,
-                minimap: { enabled: true },
-                fontFamily: 'Fira Code, Monaco, monospace',
-                scrollBeyondLastLine: false,
-                wordWrap: 'on',
-              }}
-            />
+          {viewMode === 'preview' ? (
+            <div className="bg-gray-900 border-t border-gray-700 h-full overflow-y-auto flex flex-col">
+              <div className="font-bold text-blue-300 mb-1 p-2">Preview:</div>
+              <iframe
+                ref={previewRef}
+                title="Live Preview"
+                className="w-full h-full bg-white rounded"
+                sandbox="allow-scripts allow-same-origin"
+                style={{ border: 'none', flex: 1 }}
+                srcDoc={previewContent}
+              />
+            </div>
           ) : (
-            <div className="flex items-center justify-center h-full text-gray-400">
-              <div className="text-center">
-                <FileText size={48} className="mx-auto mb-4 opacity-50" />
-                <p className="text-lg mb-2">No file selected</p>
-                <p className="text-sm">Open a file from the explorer to start editing</p>
-              </div>
-            </div>
-          )}
+            <>
+              {/* Search Bar */}
+              {showSearch && (
+                <div className="bg-gray-800 border-b border-gray-700 p-2">
+                  <div className="flex items-center space-x-2">
+                    <div className="flex-1 flex items-center space-x-2">
+                      <Search size={16} className="text-gray-400" />
+                      <input
+                        type="text"
+                        placeholder="Search..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                        className="flex-1 bg-gray-700 text-white px-2 py-1 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Replace..."
+                        value={replaceQuery}
+                        onChange={(e) => setReplaceQuery(e.target.value)}
+                        className="flex-1 bg-gray-700 text-white px-2 py-1 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <button
+                        onClick={handleReplace}
+                        className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm"
+                      >
+                        <Replace size={14} />
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => setShowSearch(false)}
+                      className="p-1 hover:bg-gray-700 rounded"
+                    >
+                      <X size={14} className="text-gray-400" />
+                    </button>
+                  </div>
+                </div>
+              )}
 
-          {/* Validation Errors */}
-          {activeFile && validationErrors[activeFile.path]?.length > 0 && (
-            <div className="absolute bottom-0 left-0 right-0 bg-red-900 border-t border-red-700 p-2">
-              <div className="flex items-center text-red-200">
-                <AlertCircle size={16} className="mr-2" />
-                <span className="text-sm">
-                  {validationErrors[activeFile.path].join(', ')}
-                </span>
-              </div>
-            </div>
+              {/* Editor */}
+              {activeFile ? (
+                <Editor
+                  key={activeFile.id}
+                  language={activeFile.language}
+                  value={activeFile.content}
+                  onChange={handleContentChange}
+                  onMount={handleEditorDidMount}
+                  theme="multi-file-theme"
+                  options={{
+                    fontSize: 14,
+                    minimap: { enabled: true },
+                    fontFamily: 'Fira Code, Monaco, monospace',
+                    scrollBeyondLastLine: false,
+                    wordWrap: 'on',
+                  }}
+                />
+              ) : (
+                <div className="flex items-center justify-center h-full text-gray-400">
+                  <div className="text-center">
+                    <FileText size={48} className="mx-auto mb-4 opacity-50" />
+                    <p className="text-lg mb-2">No file selected</p>
+                    <p className="text-sm">Open a file from the explorer to start editing</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Validation Errors */}
+              {activeFile && validationErrors[activeFile.path]?.length > 0 && (
+                <div className="absolute bottom-0 left-0 right-0 bg-red-900 border-t border-red-700 p-2">
+                  <div className="flex items-center text-red-200">
+                    <AlertCircle size={16} className="mr-2" />
+                    <span className="text-sm">
+                      {validationErrors[activeFile.path].join(', ')}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -805,7 +986,6 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
               </>
             )}
           </div>
-          
           <div className="flex items-center space-x-2">
             <button
               onClick={() => setShowExplorer(!showExplorer)}
@@ -814,7 +994,6 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
             >
               <Folder size={16} />
             </button>
-            
             {activeFile && (
               <>
                 <button
@@ -825,9 +1004,8 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
                   <Save size={14} className="mr-1" />
                   Save
                 </button>
-                
                 <button
-                  onClick={() => onRunCode(activeFile.id, activeFile.content)}
+                  onClick={handleRunCode}
                   className="flex items-center px-2 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
                 >
                   <Play size={14} className="mr-1" />
@@ -837,15 +1015,27 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
             )}
           </div>
         </div>
-        
-        {/* Output Panel */}
-        {output && setOutput && (
+        {/* Console Output Panel - Only show when not in preview-only mode */}
+        {(viewMode === 'code' || viewMode === 'split') && output && setOutput && (
           <div className="bg-gray-900 text-green-400 font-mono text-sm p-3 border-t border-gray-700 h-32 overflow-y-auto">
-            <div className="font-bold text-green-300 mb-1">Output:</div>
+            <div className="font-bold text-green-300 mb-1">Console Output:</div>
             <pre className="whitespace-pre-wrap">{output}</pre>
           </div>
         )}
       </div>
+      {/* Edit Approval Modal */}
+      {selectedEdit && (
+        <EditApprovalModal
+          edit={selectedEdit}
+          agent={agents.find(a => a.id === selectedEdit.agentId)!}
+          onApprove={() => handleApproveEdit(selectedEdit)}
+          onReject={() => handleRejectEdit(selectedEdit)}
+          onComment={(comment) => handleCommentOnEdit(selectedEdit, comment)}
+          onPushToBranch={() => handlePushToBranch(selectedEdit)}
+          onClose={() => setSelectedEdit(null)}
+          isProcessing={isProcessingEdit}
+        />
+      )}
     </div>
   );
 };
