@@ -140,16 +140,30 @@ export const useCollaboration = () => {
 
 
   const approveEdit = useCallback((editId: string) => {
+    console.log('[useCollaboration] Approving edit:', editId);
     const edit = edits.find(e => e.id === editId);
-    if (!edit) return;
+    if (!edit) {
+      console.log('[useCollaboration] Edit not found for approval:', editId);
+      return;
+    }
+
+    console.log('[useCollaboration] Found edit to approve:', {
+      editId: edit.id,
+      agentId: edit.agentId,
+      fileId: edit.fileId,
+      reason: edit.reason
+    });
 
     setEdits(prev => prev.map(e => 
       e.id === editId ? { ...e, status: 'approved' as const } : e
     ));
+    
+    console.log('[useCollaboration] Edit status updated to approved');
 
     // Apply the edit to the file
     setFiles(prev => prev.map(file => {
       if (file.id === edit.fileId) {
+        console.log('[useCollaboration] Applying edit to file:', file.name);
         const lines = file.content.split('\n');
         const { range, text } = edit.changes;
         
@@ -171,6 +185,7 @@ export const useCollaboration = () => {
         }
         
         const newContent = lines.join('\n');
+        console.log('[useCollaboration] File content updated, new length:', newContent.length);
         
         // Write to filesystem
         writeFile(file.path, newContent).catch(err => {
@@ -613,6 +628,12 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
 
   // Correct createTask definition after simulateAIContribution, inside useCollaboration
   const createTask = useCallback(async (task: Omit<Task, 'id' | 'createdAt'>, autoStart = false) => {
+    console.log('[useCollaboration] createTask called with:', { 
+      task, 
+      autoStart,
+      currentProcessingAgent: processingAgent 
+    });
+    
     const newTask: Task = {
       ...task,
       id: Date.now().toString(),
@@ -621,9 +642,11 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
     };
     
     setTasks(prev => [...prev, newTask]);
+    console.log('[useCollaboration] Task added to state:', newTask);
     
     // Only add to task queue if it's pending and autoStart is true
     if (newTask.status === 'pending' && autoStart) {
+      console.log('[useCollaboration] Adding task to queue for auto-start');
       setTaskQueue(prev => [...prev, newTask]);
     }
     
@@ -635,13 +658,22 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
     
     // Only auto-start if explicitly requested and task is pending
     if (autoStart && newTask.status === 'pending' && processingAgent !== task.assignedTo) {
+      console.log('[useCollaboration] Auto-starting task for agent:', task.assignedTo);
       setProcessingAgent(task.assignedTo);
       // Start the specific task immediately
       setTimeout(() => {
+        console.log('[useCollaboration] Triggering simulateAIContribution for task:', newTask.id);
         simulateAIContribution(task.assignedTo, newTask.title + (newTask.description ? ': ' + newTask.description : ''), newTask.id);
       }, 100);
+    } else {
+      console.log('[useCollaboration] Task not auto-started:', { 
+        autoStart, 
+        status: newTask.status, 
+        processingAgent, 
+        assignedTo: task.assignedTo 
+      });
     }
-  }, [addMessage, agents, processingAgent, processNextTaskForAgent]);
+  }, [addMessage, agents, processingAgent, simulateAIContribution]);
 
   // Set active file with proper validation
   const setActiveFileIdSafe = useCallback((fileId: string) => {

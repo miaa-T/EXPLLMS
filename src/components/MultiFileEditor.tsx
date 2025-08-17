@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Editor } from '@monaco-editor/react';
 import { FileNode, FileOperation } from '../types/project';
+import { CodeEdit, AIAgent } from '../types';
 import { fileSystemManager } from '../utils/fileSystem';
 import { FileExplorer } from './FileExplorer';
+import { EditApprovalModal } from './EditApprovalModal';
 import { 
   X, 
   Save, 
@@ -14,12 +16,25 @@ import {
   Folder,
   Search,
   Replace,
-  Settings
+  Settings,
+  MessageSquare
 } from 'lucide-react';
 
 interface MultiFileEditorProps {
+  files?: any[];
+  activeFileId?: string;
+  onActiveFileChange?: (fileId: string) => void;
+  onAddFile?: (file: any) => void;
   onContentChange: (fileId: string, content: string) => void;
   onRunCode: (fileId: string, content: string) => void;
+  output?: string;
+  setOutput?: (output: string) => void;
+  edits?: CodeEdit[];
+  agents?: AIAgent[];
+  onApproveEdit?: (editId: string) => void;
+  onRejectEdit?: (editId: string) => void;
+  onCommentOnEdit?: (editId: string, comment: string) => void;
+  onPushEditToBranch?: (editId: string) => void;
   className?: string;
 }
 
@@ -31,8 +46,20 @@ interface OpenFile extends FileNode {
 }
 
 export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
+  files: propFiles = [],
+  activeFileId: propActiveFileId,
+  onActiveFileChange: propOnActiveFileChange,
+  onAddFile: propOnAddFile,
   onContentChange,
   onRunCode,
+  output = '',
+  setOutput,
+  edits = [],
+  agents = [],
+  onApproveEdit,
+  onRejectEdit,
+  onCommentOnEdit,
+  onPushEditToBranch,
   className = '',
 }) => {
   const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
@@ -44,8 +71,19 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   const [validationErrors, setValidationErrors] = useState<{ [filePath: string]: string[] }>({});
   const editorRef = useRef<any>(null);
   const monacoRef = useRef<any>(null);
+  const [selectedEdit, setSelectedEdit] = useState<CodeEdit | null>(null);
+  const [isProcessingEdit, setIsProcessingEdit] = useState(false);
 
-  const activeFile = openFiles.find(f => f.id === activeFileId);
+  // Use prop files if provided, otherwise use internal file management
+  const useExternalFiles = propFiles.length > 0;
+  const currentFiles = useExternalFiles ? propFiles : openFiles;
+  const currentActiveFileId = useExternalFiles ? propActiveFileId : activeFileId;
+  const activeFile = useExternalFiles 
+    ? propFiles.find(f => f.id === propActiveFileId)
+    : openFiles.find(f => f.id === activeFileId);
+  
+  // Get pending edits for the active file
+  const pendingEdits = edits.filter(e => e.fileId === currentActiveFileId && e.status === 'pending');
 
   // Initialize file system
   useEffect(() => {
@@ -69,13 +107,15 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
     initializeFileSystem();
 
     // Set up file system watcher
-    const watcherId = 'multi-file-editor';
-    fileSystemManager.addWatcher(watcherId, handleFileSystemChange);
+    if (!useExternalFiles) {
+      const watcherId = 'multi-file-editor';
+      fileSystemManager.addWatcher(watcherId, handleFileSystemChange);
 
-    return () => {
-      fileSystemManager.removeWatcher(watcherId);
-    };
-  }, []);
+      return () => {
+        fileSystemManager.removeWatcher(watcherId);
+      };
+    }
+  }, [useExternalFiles]);
 
   // Handle file system changes
   const handleFileSystemChange = useCallback((event: FileOperation) => {
@@ -97,7 +137,7 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
         setActiveFileId(event.targetPath);
       }
     }
-  }, [activeFileId, openFiles]);
+  }, [activeFileId, openFiles, useExternalFiles]);
 
   // Find first file in tree
   const findFirstFile = (node: FileNode): FileNode | null => {
@@ -116,6 +156,12 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   // Open file
   const openFile = async (fileNode: FileNode) => {
     if (fileNode.type !== 'file') return;
+    
+    // If using external files, delegate to parent
+    if (useExternalFiles && propOnActiveFileChange) {
+      propOnActiveFileChange(fileNode.id);
+      return;
+    }
 
     // Check if file is already open
     const existingFile = openFiles.find(f => f.path === fileNode.path);
@@ -192,10 +238,18 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   // Handle content change
   const handleContentChange = (content: string | undefined) => {
     if (!activeFile || content === undefined) return;
+    
+    // Always call the parent's content change handler
+    onContentChange(activeFile.id, content);
 
     const newContent = content;
-    const isDirty = newContent !== activeFile.originalContent;
+    
+    if (useExternalFiles) {
+      // For external files, we don't manage dirty state internally
+      return;
+    }
 
+    const isDirty = newContent !== (activeFile as OpenFile).originalContent;
     setOpenFiles(prev => prev.map(f => 
       f.id === activeFile.id 
         ? { ...f, content: newContent, isDirty }
@@ -250,6 +304,34 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   // Handle file creation
   const handleFileCreate = async (path: string, type: 'file' | 'directory') => {
     try {
+      if (useExternalFiles && propOnAddFile && type === 'file') {
+        // For external file management, create a new file object
+        const fileName = path.split('/').pop() || path;
+        const extension = fileName.split('.').pop() || 'txt';
+        const languageMap: { [key: string]: string } = {
+          js: 'javascript',
+          jsx: 'javascript',
+          ts: 'typescript',
+          tsx: 'typescript',
+          py: 'python',
+          css: 'css',
+          html: 'html',
+          json: 'json',
+          md: 'markdown',
+        };
+        
+        const newFile = {
+          id: path,
+          name: fileName,
+          language: languageMap[extension] || 'javascript',
+          content: `// New file: ${fileName}\n`,
+          path: path,
+        };
+        
+        propOnAddFile(newFile);
+        return;
+      }
+      
       if (type === 'file') {
         const node = await fileSystemManager.createFile(path);
         await openFile(node);
@@ -312,6 +394,9 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
     });
 
     monaco.editor.setTheme('multi-file-theme');
+    
+    // Update decorations for pending edits
+    updateEditorDecorations();
 
     // Add keyboard shortcuts
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
@@ -325,6 +410,85 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF, () => {
       setShowSearch(true);
     });
+  };
+  
+  // Update editor decorations for pending edits
+  const updateEditorDecorations = useCallback(() => {
+    if (!editorRef.current || !activeFile || !agents) return;
+    
+    const decorations = pendingEdits.map(edit => {
+      const agent = agents.find(a => a.id === edit.agentId);
+      return {
+        range: new (window as any).monaco.Range(
+          edit.changes.range.startLineNumber,
+          edit.changes.range.startColumn,
+          edit.changes.range.endLineNumber,
+          edit.changes.range.endColumn
+        ),
+        options: {
+          className: 'pending-edit-decoration',
+          hoverMessage: { value: `**${agent?.name}**: ${edit.reason}` },
+          minimap: { color: agent?.color || '#FFC107', position: 2 },
+          overviewRuler: { color: agent?.color || '#FFC107', position: 2 },
+          stickiness: 1,
+          inlineClassName: 'pending-edit-inline',
+        }
+      };
+    });
+    
+    editorRef.current.deltaDecorations([], decorations);
+  }, [pendingEdits, agents, activeFile]);
+
+  // Update decorations when edits change
+  useEffect(() => {
+    updateEditorDecorations();
+  }, [updateEditorDecorations]);
+  
+  // Handle edit approval
+  const handleApproveEdit = async (edit: CodeEdit) => {
+    if (!onApproveEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onApproveEdit(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle edit rejection
+  const handleRejectEdit = async (edit: CodeEdit) => {
+    if (!onRejectEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onRejectEdit(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle edit comment
+  const handleCommentOnEdit = async (edit: CodeEdit, comment: string) => {
+    if (!onCommentOnEdit) return;
+    setIsProcessingEdit(true);
+    try {
+      await onCommentOnEdit(edit.id, comment);
+    } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle push to branch
+  const handlePushToBranch = async (edit: CodeEdit) => {
+    if (!onPushEditToBranch) return;
+    setIsProcessingEdit(true);
+    try {
+      await onPushEditToBranch(edit.id);
+      setSelectedEdit(null);
+    } finally {
+      setIsProcessingEdit(false);
+    }
   };
 
   // Handle search
@@ -373,54 +537,172 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
 
   return (
     <div className={`flex h-full bg-gray-900 ${className}`}>
+      {/* Pending Edits Bar */}
+      {pendingEdits.length > 0 && (
+        <div className="absolute top-0 left-0 right-0 bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between z-50">
+          <div className="flex items-center space-x-2">
+            <span className="font-medium">{pendingEdits.length} pending edit{pendingEdits.length !== 1 ? 's' : ''}</span>
+            <span>•</span>
+            <span>Click on agent buttons to review changes</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            {pendingEdits.map((edit, index) => {
+              const agent = agents.find(a => a.id === edit.agentId);
+              return (
+                <button
+                  key={edit.id}
+                  onClick={() => {
+                    console.log('[MultiFileEditor] Edit review button clicked:', edit.id);
+                    setSelectedEdit(edit);
+                  }}
+                  className="flex items-center space-x-1 px-2 py-1 bg-yellow-700 hover:bg-yellow-800 rounded text-xs transition-colors"
+                  title={`Review ${agent?.name}'s suggestion: ${edit.reason}`}
+                >
+                  <div
+                    className="w-3 h-3 rounded-full"
+                    style={{ backgroundColor: agent?.color }}
+                  />
+                  <span>{agent?.name}</span>
+                  <MessageSquare size={12} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Approval Modal */}
+      {selectedEdit && (
+        <EditApprovalModal
+          edit={selectedEdit}
+          agent={agents.find(a => a.id === selectedEdit.agentId)!}
+          onApprove={() => handleApproveEdit(selectedEdit)}
+          onReject={() => handleRejectEdit(selectedEdit)}
+          onComment={(comment) => handleCommentOnEdit(selectedEdit, comment)}
+          onPushToBranch={() => handlePushToBranch(selectedEdit)}
+          onClose={() => setSelectedEdit(null)}
+          isProcessing={isProcessingEdit}
+        />
+      )}
+
       {/* File Explorer */}
       {showExplorer && (
         <div className="w-64 bg-gray-800 border-r border-gray-700">
-          <FileExplorer
-            onFileSelect={openFile}
-            onFileCreate={handleFileCreate}
-            onFileDelete={handleFileDelete}
-            onFileRename={handleFileRename}
-            onFileMove={handleFileMove}
-            selectedFilePath={activeFileId}
-            className="h-full"
-          />
+          {useExternalFiles ? (
+            <div className="h-full">
+              {/* Simple file list for external files */}
+              <div className="p-3 border-b border-gray-700">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-sm font-semibold text-gray-300">Files</h3>
+                  <button
+                    onClick={() => {
+                      const fileName = prompt('Enter file name (e.g., component.jsx):');
+                      if (fileName && propOnAddFile) {
+                        const extension = fileName.split('.').pop() || 'txt';
+                        const languageMap: { [key: string]: string } = {
+                          js: 'javascript',
+                          jsx: 'javascript',
+                          ts: 'typescript',
+                          tsx: 'typescript',
+                          py: 'python',
+                          css: 'css',
+                          html: 'html',
+                          json: 'json',
+                          md: 'markdown',
+                        };
+                        
+                        const newFile = {
+                          id: fileName,
+                          name: fileName,
+                          language: languageMap[extension] || 'javascript',
+                          content: `// New file: ${fileName}\n`,
+                          path: `/repo/${fileName}`,
+                        };
+                        
+                        propOnAddFile(newFile);
+                      }
+                    }}
+                    className="p-1 hover:bg-gray-700 rounded text-gray-400 hover:text-gray-200"
+                    title="New File"
+                  >
+                    <FileText size={16} />
+                  </button>
+                </div>
+              </div>
+              
+              <div className="p-2">
+                {propFiles.map(file => (
+                  <div
+                    key={file.id}
+                    className={`flex items-center p-2 rounded cursor-pointer hover:bg-gray-700 ${
+                      currentActiveFileId === file.id ? 'bg-gray-700 text-white' : 'text-gray-300'
+                    }`}
+                    onClick={() => propOnActiveFileChange && propOnActiveFileChange(file.id)}
+                  >
+                    <FileText size={14} className="mr-2" />
+                    <span className="text-sm truncate">{file.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <FileExplorer
+              onFileSelect={openFile}
+              onFileCreate={handleFileCreate}
+              onFileDelete={handleFileDelete}
+              onFileRename={handleFileRename}
+              onFileMove={handleFileMove}
+              selectedFilePath={activeFileId}
+              className="h-full"
+            />
+          )}
         </div>
       )}
 
       {/* Main Editor Area */}
-      <div className="flex-1 flex flex-col">
+      <div className={`flex-1 flex flex-col ${pendingEdits.length > 0 ? 'pt-12' : ''}`}>
         {/* Tab Bar */}
-        {openFiles.length > 0 && (
+        {currentFiles.length > 0 && (
           <div className="flex items-center bg-gray-800 border-b border-gray-700 overflow-x-auto">
-            {openFiles.map(file => (
+            {currentFiles.map(file => {
+              const isDirty = useExternalFiles ? false : (file as OpenFile).isDirty;
+              return (
               <div
                 key={file.id}
                 className={`flex items-center px-3 py-2 border-r border-gray-700 cursor-pointer min-w-0 ${
-                  activeFileId === file.id 
+                  currentActiveFileId === file.id 
                     ? 'bg-gray-900 text-white' 
                     : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
                 }`}
-                onClick={() => setActiveFileId(file.id)}
+                onClick={() => {
+                  if (useExternalFiles && propOnActiveFileChange) {
+                    propOnActiveFileChange(file.id);
+                  } else {
+                    setActiveFileId(file.id);
+                  }
+                }}
               >
-                <span className={`mr-2 ${getFileStatusColor(file)}`}>
+                <span className={`mr-2 ${useExternalFiles ? 'text-gray-500' : getFileStatusColor(file as OpenFile)}`}>
                   {getFileIcon(file.name)}
                 </span>
                 <span className="truncate text-sm">{file.name}</span>
-                {file.isDirty && (
+                {isDirty && (
                   <span className="w-2 h-2 bg-orange-500 rounded-full ml-2" />
                 )}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeFile(file.id);
-                  }}
-                  className="ml-2 p-0.5 hover:bg-gray-600 rounded"
-                >
-                  <X size={12} />
-                </button>
+                {!useExternalFiles && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeFile(file.id);
+                    }}
+                    className="ml-2 p-0.5 hover:bg-gray-600 rounded"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
-            ))}
+            );
+            })}
           </div>
         )}
 
@@ -478,13 +760,6 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
                 fontFamily: 'Fira Code, Monaco, monospace',
                 scrollBeyondLastLine: false,
                 wordWrap: 'on',
-                smoothScrolling: true,
-                lineNumbers: 'on',
-                folding: true,
-                bracketMatching: 'always',
-                autoIndent: 'full',
-                formatOnPaste: true,
-                formatOnType: true,
               }}
             />
           ) : (
@@ -562,6 +837,14 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
             )}
           </div>
         </div>
+        
+        {/* Output Panel */}
+        {output && setOutput && (
+          <div className="bg-gray-900 text-green-400 font-mono text-sm p-3 border-t border-gray-700 h-32 overflow-y-auto">
+            <div className="font-bold text-green-300 mb-1">Output:</div>
+            <pre className="whitespace-pre-wrap">{output}</pre>
+          </div>
+        )}
       </div>
     </div>
   );

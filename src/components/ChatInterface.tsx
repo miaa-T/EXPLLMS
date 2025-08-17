@@ -125,14 +125,20 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   {pendingEdit && pendingEdit.status === 'pending' && !isUser && (
                     <div className="mt-3 flex items-center space-x-2">
                       <button
-                        onClick={() => onApproveEdit(pendingEdit.id)}
+                        onClick={() => {
+                          console.log('[ChatInterface] Approve button clicked for edit:', pendingEdit.id);
+                          onApproveEdit(pendingEdit.id);
+                        }}
                         className="flex items-center px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm transition-colors"
                       >
                         <Check size={14} className="mr-1" />
                         Approve
                       </button>
                       <button
-                        onClick={() => onRejectEdit(pendingEdit.id)}
+                        onClick={() => {
+                          console.log('[ChatInterface] Reject button clicked for edit:', pendingEdit.id);
+                          onRejectEdit(pendingEdit.id);
+                        }}
                         className="flex items-center px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded text-sm transition-colors"
                       >
                         <X size={14} className="mr-1" />

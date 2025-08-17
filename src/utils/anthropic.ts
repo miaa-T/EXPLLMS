@@ -30,7 +30,9 @@ export async function callAnthropic({ messages, config }: { messages: any[]; con
 
 // Utility to extract agent/member and task definition from user input using LLM
 export async function extractTaskAssignment({ message, config }: { message: string; config: { apiKey: string; provider: string } }) {
-  const prompt = `Extract the agent/member and task definition from this instruction: "${message}". 
+  console.log('[anthropic] extractTaskAssignment called with message:', message);
+  
+  const prompt = `You are a task assignment analyzer. Analyze this user message and determine if it's requesting to create a task or implement functionality: "${message}"
   
   Available agents and their IDs:
   - Frontend Developer: "frontend-dev"
@@ -38,48 +40,82 @@ export async function extractTaskAssignment({ message, config }: { message: stri
   - Architect: "architect"
   - Tester: "tester"
   
-  Respond in JSON format with the exact agent ID: { "assignedTo": "<agent_id>", "title": "<task_title>", "description": "<task_description>" }
+  IMPORTANT: Only create a task if the message is clearly requesting to:
+  - Create, build, implement, or add something
+  - Fix, improve, or enhance functionality
+  - Design or architect something
+  - Test or validate something
   
-  Use the exact agent IDs listed above, not display names.`;
+  If it's just a general question, greeting, or comment, respond with: { "assignedTo": null }
+  
+  Agent assignment rules:
+  - UI, forms, components, styling, user interface → "frontend-dev"
+  - API, database, server logic, backend functionality → "backend-dev"
+  - Code structure, architecture, design patterns → "architect"
+  - Testing, validation, error handling, quality → "tester"
+  
+  Respond ONLY in this JSON format:
+  { "assignedTo": "<agent_id>", "title": "<concise_task_title>", "description": "<detailed_task_description>" }
+  
+  Examples:
+  - "Create a login form" → { "assignedTo": "frontend-dev", "title": "Create Login Form", "description": "Implement a user login form with email and password fields, validation, and submit functionality" }
+  - "Add error handling" → { "assignedTo": "tester", "title": "Add Error Handling", "description": "Implement comprehensive error handling and validation throughout the application" }
+  - "How are you?" → { "assignedTo": null }`;
   
   const res = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages: [{ sender: 'user', content: prompt }], config }),
   });
+  
   if (!res.ok) throw new Error('Anthropic API error');
   const data = await res.json();
   
-  console.log('[anthropic] Task assignment extraction response:', data);
+  console.log('[anthropic] Raw task assignment response:', data);
   
   // Try to parse JSON from LLM response
   try {
-    const match = data.responses[0].content.match(/\{[\s\S]*\}/);
+    let responseContent = '';
+    
+    // Handle different response formats
+    if (data.responses && Array.isArray(data.responses) && data.responses.length > 0) {
+      responseContent = data.responses[0].content;
+    } else if (data.content) {
+      responseContent = data.content;
+    } else {
+      console.log('[anthropic] No valid response content found');
+      return null;
+    }
+    
+    console.log('[anthropic] Response content:', responseContent);
+    
+    // Extract JSON from response
+    const match = responseContent.match(/\{[\s\S]*?\}/);
     if (match) {
       const parsed = JSON.parse(match[0]);
-      console.log('[anthropic] Parsed task assignment:', parsed);
+      console.log('[anthropic] Parsed JSON:', parsed);
       
-      // Map display names to correct IDs if needed
-      const agentMapping: { [key: string]: string } = {
-        'Frontend Developer': 'frontend-dev',
-        'Backend Developer': 'backend-dev',
-        'Architect': 'architect',
-        'Tester': 'tester',
-        'frontend': 'frontend-dev',
-        'backend': 'backend-dev',
-        'tester': 'tester',
-        'architect': 'architect'
-      };
-      
-      if (parsed.assignedTo && agentMapping[parsed.assignedTo]) {
-        parsed.assignedTo = agentMapping[parsed.assignedTo];
-        console.log('[anthropic] Mapped agent ID to:', parsed.assignedTo);
+      // Check if the response indicates no task should be created
+      if (!parsed.assignedTo || parsed.assignedTo === 'null' || parsed.assignedTo === null) {
+        console.log('[anthropic] No task assignment detected');
+        return null;
       }
       
+      // Validate that we have required fields
+      if (!parsed.title || !parsed.description) {
+        console.log('[anthropic] Missing required fields (title or description)');
+        return null;
+      }
+      
+      console.log('[anthropic] Valid task assignment extracted:', parsed);
       return parsed;
+    } else {
+      console.log('[anthropic] No JSON found in response');
     }
   } catch (e) {
     console.log('[anthropic] Failed to parse task assignment JSON:', e);
   }
+  
+  console.log('[anthropic] Task assignment extraction failed');
   return null;
 }

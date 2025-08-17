@@ -117,6 +117,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   // Update decorations when edits change
   React.useEffect(() => {
+    console.log('[CodeEditor] Edits changed, updating decorations:', {
+      pendingEditsCount: pendingEdits.length,
+      activeFileId,
+      activeFileName: activeFile?.name
+    });
     updateEditorDecorations();
   }, [updateEditorDecorations]);
 
@@ -406,11 +411,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     <div className="flex flex-col h-full max-h-screen overflow-y-auto bg-gray-900">
       {/* Pending Edits Bar */}
       {pendingEdits.length > 0 && (
-        <div className="bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between">
+        <div className="bg-yellow-600 text-white px-4 py-2 text-sm flex items-center justify-between z-10">
           <div className="flex items-center space-x-2">
             <span className="font-medium">{pendingEdits.length} pending edit{pendingEdits.length !== 1 ? 's' : ''}</span>
             <span>•</span>
-            <span>Click on highlighted code to review</span>
+            <span>Click on agent buttons to review changes</span>
           </div>
           <div className="flex items-center space-x-2">
             {pendingEdits.map((edit, index) => {
@@ -418,8 +423,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               return (
                 <button
                   key={edit.id}
-                  onClick={() => setSelectedEdit(edit)}
+                  onClick={() => {
+                    console.log('[CodeEditor] Edit review button clicked:', edit.id);
+                    setSelectedEdit(edit);
+                  }}
                   className="flex items-center space-x-1 px-2 py-1 bg-yellow-700 hover:bg-yellow-800 rounded text-xs transition-colors"
+                  title={`Review ${agent?.name}'s suggestion: ${edit.reason}`}
                 >
                   <div
                     className="w-3 h-3 rounded-full"
@@ -427,7 +436,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   />
                   <span>{agent?.name}</span>
                   <MessageSquare size={12} />
-                  <GitBranch size={12} />
                 </button>
               );
             })}

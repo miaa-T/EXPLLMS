@@ -111,11 +111,16 @@ router.get('/projects/:projectId/files', async (req, res) => {
   }
 });
 
-// Get file content
-router.get('/projects/:projectId/files/:filePath(*)', async (req, res) => {
+// Get file content - using a more specific route pattern
+router.get('/projects/:projectId/file', async (req, res) => {
   try {
     const { projectId } = req.params;
-    const filePath = req.params.filePath; // Everything after /files/
+    const filePath = req.query.path; // Get file path from query parameter
+    
+    if (!filePath) {
+      return res.status(400).json({ error: 'File path is required as query parameter' });
+    }
+    
     const fullPath = getProjectPath(projectId, filePath);
     
     const stats = await getFileStats(fullPath);
@@ -183,12 +188,16 @@ router.post('/projects/:projectId/files', async (req, res) => {
   }
 });
 
-// Update file content
-router.put('/projects/:projectId/files/:filePath(*)', async (req, res) => {
+// Update file content - using query parameter for file path
+router.put('/projects/:projectId/file', async (req, res) => {
   try {
     const { projectId } = req.params;
-    const filePath = req.params.filePath;
+    const filePath = req.query.path; // Get file path from query parameter
     const { content } = req.body;
+    
+    if (!filePath) {
+      return res.status(400).json({ error: 'File path is required as query parameter' });
+    }
     
     if (content === undefined) {
       return res.status(400).json({ error: 'Content is required' });
@@ -216,11 +225,16 @@ router.put('/projects/:projectId/files/:filePath(*)', async (req, res) => {
   }
 });
 
-// Delete file or directory
-router.delete('/projects/:projectId/files/:filePath(*)', async (req, res) => {
+// Delete file or directory - using query parameter for file path
+router.delete('/projects/:projectId/file', async (req, res) => {
   try {
     const { projectId } = req.params;
-    const filePath = req.params.filePath;
+    const filePath = req.query.path; // Get file path from query parameter
+    
+    if (!filePath) {
+      return res.status(400).json({ error: 'File path is required as query parameter' });
+    }
+    
     const fullPath = getProjectPath(projectId, filePath);
     
     const stats = await getFileStats(fullPath);
@@ -241,12 +255,16 @@ router.delete('/projects/:projectId/files/:filePath(*)', async (req, res) => {
   }
 });
 
-// Move/rename file
-router.patch('/projects/:projectId/files/:filePath(*)', async (req, res) => {
+// Move/rename file - using query parameters
+router.patch('/projects/:projectId/file', async (req, res) => {
   try {
     const { projectId } = req.params;
-    const sourcePath = req.params.filePath;
+    const sourcePath = req.query.source; // Get source path from query parameter
     const { targetPath } = req.body;
+    
+    if (!sourcePath) {
+      return res.status(400).json({ error: 'Source path is required as query parameter' });
+    }
     
     if (!targetPath) {
       return res.status(400).json({ error: 'Target path is required' });

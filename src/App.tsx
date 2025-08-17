@@ -61,7 +61,7 @@ function App() {
 
   // Multi-file project management
   const multiFileProject = useMultiFileProject();
-  const [useMultiFileMode, setUseMultiFileMode] = useState(true);
+  const [useMultiFileMode] = useState(true); // Always use multi-file mode
 
   useEffect(() => {
     debugLog('App component mounted, checking for stored LLM config...');
@@ -222,13 +222,22 @@ function App() {
       type: 'message',
     });
 
-    // Enhancement 3: Enhanced task assignment extraction
+    // Enhanced task assignment extraction with better error handling
     try {
+      console.log('[App] Attempting task assignment extraction...');
       const config = {
         apiKey: llmConfig.apiKey,
         provider: llmConfig.provider,
       };
+      
+      console.log('[App] Config for task extraction:', { 
+        hasApiKey: !!config.apiKey, 
+        provider: config.provider 
+      });
+      
       const result = await extractTaskAssignment({ message: content, config });
+      console.log('[App] Task assignment extraction result:', result);
+      
       if (result && result.assignedTo && result.title) {
         console.log('[App] Task assignment extracted:', result);
         
@@ -245,13 +254,15 @@ function App() {
           return;
         }
         
+        console.log('[App] Creating task for agent:', targetAgent.name);
         await createTask({
           assignedTo: result.assignedTo,
           title: result.title,
           description: result.description || '',
           priority: 'medium',
           status: 'pending',
-        }, false); // Don't auto-start, let user manually trigger
+        }, true); // Auto-start the task
+        
         console.log('[App] Task created successfully');
         addMessage({
           agentId: 'orchestrator',
@@ -260,17 +271,24 @@ function App() {
         });
         return;
       }
+      console.log('[App] No task assignment detected, proceeding with fallback');
     } catch (err) {
       console.log('[App] Task assignment extraction failed:', err);
-      // fallback or log error
+      // Continue with fallback orchestrator message
     }
 
     // Fallback to previous orchestrator message logic
     setTimeout(() => {
-      if (content.toLowerCase().includes('task') || content.toLowerCase().includes('assign')) {
+      if (content.toLowerCase().includes('task') || 
+          content.toLowerCase().includes('assign') || 
+          content.toLowerCase().includes('create') || 
+          content.toLowerCase().includes('implement') || 
+          content.toLowerCase().includes('add') || 
+          content.toLowerCase().includes('build') || 
+          content.toLowerCase().includes('make')) {
         addMessage({
           agentId: 'orchestrator',
-          content: 'I can help you assign tasks to the team. Use the Agent Panel on the right to create specific tasks for different roles.',
+          content: 'I understand you want to create something. The task assignment system may need configuration. Please check the browser console for details, or use the Agent Panel on the right to create specific tasks manually.',
           type: 'message',
         });
       } else if (content.toLowerCase().includes('code') || content.toLowerCase().includes('implement')) {
@@ -282,7 +300,7 @@ function App() {
       } else {
         addMessage({
           agentId: 'orchestrator',
-          content: 'I understand. I\'m here to help coordinate the development process. Feel free to assign tasks or request code contributions from the team.',
+          content: 'I understand. I\'m here to help coordinate the development process. Try asking me to "create a login form" or "add error handling" and I\'ll assign it to the right team member. Check the browser console for debugging information.',
           type: 'message',
         });
       }
@@ -351,29 +369,22 @@ function App() {
       <div className="flex-1 flex overflow-hidden">
         {/* Left Panel - Code Editor */}
         <div className="flex-1 flex flex-col">
-          {useMultiFileMode ? (
-            <MultiFileEditor
-              onContentChange={handleMultiFileContentChange}
-              onRunCode={handleMultiFileRun}
-              className="flex-1"
-            />
-          ) : (
-            <CodeEditor
-              files={files}
-              activeFileId={activeFileId}
-              onActiveFileChange={setActiveFileId}
-              onContentChange={updateFileContent}
-              onAddFile={addFile}
-              edits={edits}
-              agents={agents}
-              output={output}
-              setOutput={setOutput}
-              onApproveEdit={approveEdit}
-              onRejectEdit={rejectEdit}
-              onCommentOnEdit={commentOnEdit}
-              onPushEditToBranch={pushEditToBranch}
-            />
-          )}
+          <MultiFileEditor
+            files={files}
+            activeFileId={activeFileId}
+            onActiveFileChange={setActiveFileId}
+            onContentChange={updateFileContent}
+            onAddFile={addFile}
+            onRunCode={handleMultiFileRun}
+            edits={edits}
+            agents={agents}
+            onApproveEdit={approveEdit}
+            onRejectEdit={rejectEdit}
+            onCommentOnEdit={commentOnEdit}
+            onPushEditToBranch={pushEditToBranch}
+            output={output}
+            setOutput={setOutput}
+          />
           
           {/* Commit & Push Panel as Modal */}
           {showCommitModal && (
@@ -399,12 +410,10 @@ function App() {
             </div>
           )}
           {/* Version Control */}
-          {!useMultiFileMode && (
-            <VersionControl
-              snapshots={snapshots}
-              onCreateSnapshot={createSnapshot}
-            />
-          )}
+          <VersionControl
+            snapshots={snapshots}
+            onCreateSnapshot={createSnapshot}
+          />
         </div>
 
         {/* Middle Panel - Chat */}
