@@ -58,3 +58,6 @@ export interface ProjectSnapshot {
   files: CodeFile[];
   description: string;
 }
+
+// Re-export creation types
+export * from './creation';

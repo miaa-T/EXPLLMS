@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import * as React from 'react';
 import { AIAgent, Task } from '../types';
-import { User, Play, Clock, CheckCircle, AlertCircle, GitBranch, Upload } from 'lucide-react';
+import { User, Play, Clock, CheckCircle, AlertCircle, GitBranch } from 'lucide-react';
 
 interface AgentPanelProps {
   agents: AIAgent[];
@@ -11,23 +11,23 @@ interface AgentPanelProps {
   onOpenVersionControl?: (agentId: string) => void;
 }
 
-export const AgentPanel: React.FC<AgentPanelProps> = ({
+export const AgentPanel = ({
   agents,
   tasks,
   onCreateTask,
   onSimulateContribution,
   isCollaborating,
   onOpenVersionControl,
-}) => {
-  const [showTaskForm, setShowTaskForm] = useState(false);
-  const [taskForm, setTaskForm] = useState({
+}: AgentPanelProps) => {
+  const [showTaskForm, setShowTaskForm] = React.useState(false);
+  const [taskForm, setTaskForm] = React.useState({
     title: '',
     description: '',
     assignedTo: '',
     priority: 'medium' as 'low' | 'medium' | 'high',
   });
 
-  const handleCreateTask = (e: React.FormEvent) => {
+  const handleCreateTask = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (taskForm.title && taskForm.assignedTo) {
       onCreateTask({
@@ -226,22 +226,17 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                   
                   {task.status === 'pending' && (
                     <button
-                     onClick={() => {
-                       console.log('[AgentPanel] Run button clicked for task:', {
-                         taskId: task.id,
-                         taskTitle: task.title,
-                         assignedTo: task.assignedTo,
-                         description: task.description,
-                         status: task.status
-                       });
-                       const taskDescription = task.title + (task.description ? ': ' + task.description : '');
-                       console.log('[AgentPanel] Calling onSimulateContribution with:', {
-                         agentId: task.assignedTo,
-                         taskDescription,
-                         taskId: task.id
-                       });
-                       onSimulateContribution(task.assignedTo, taskDescription, task.id);
-                     }}
+                      onClick={() => {
+                        // Special handling for file creation tasks
+                        if (task.title.toLowerCase().includes('create file')) {
+                          // For file creation, pass agentId, taskTitle, and taskId
+                          onSimulateContribution(task.assignedTo, task.title, task.id);
+                        } else {
+                          // For other tasks, pass agentId, taskDescription, and taskId
+                          const taskDescription = task.title + (task.description ? ': ' + task.description : '');
+                          onSimulateContribution(task.assignedTo, taskDescription, task.id);
+                        }
+                      }}
                       disabled={isCollaborating}
                       className="p-1 text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
                       title="Start task"

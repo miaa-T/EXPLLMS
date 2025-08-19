@@ -1,10 +1,10 @@
 
-import { useState, useCallback } from 'react';
-import { FileNode } from '../types/project';
+import React, { useState, useCallback } from 'react';
 import { listFiles, readFile, writeFile } from '../utils/fsUtils';
 import { callAnthropic } from '../utils/anthropic';
 import { createAgentBranch, commitAll, pushBranch, checkoutBranch } from '../utils/gitClient';
-import { AIAgent, CodeFile, CodeEdit, ChatMessage, Task, ProjectSnapshot } from '../types';
+import { AIAgent, CodeFile, CodeEdit, ChatMessage, Task, ProjectSnapshot, FileCreationSuggestion } from '../types';
+import { creationAnalysisEngine } from '../utils/creationAnalysis';
 
 // Debug logging utility
 interface FileOperation {
@@ -116,10 +116,10 @@ export const useCollaboration = () => {
   const [isCollaborating, setIsCollaborating] = useState(false);
 
   // Task queue for FIFO processing
-  const [taskQueue, setTaskQueue] = useState<Task[]>([]);
+  // const [taskQueue, setTaskQueue] = useState<Task[]>([]); // Removed unused
   const [processingAgent, setProcessingAgent] = useState<string | null>(null);
 
-  const activeFile = files.find(f => f.id === activeFileId);
+  const activeFile = files.find((f: CodeFile) => f.id === activeFileId);
 
   const addMessage = useCallback((message: Omit<ChatMessage, 'id' | 'timestamp'>) => {
     const newMessage: ChatMessage = {
@@ -127,7 +127,7 @@ export const useCollaboration = () => {
       id: Date.now().toString(),
       timestamp: new Date(),
     };
-    setMessages(prev => [...prev, newMessage]);
+    setMessages((prev: ChatMessage[]) => [...prev, newMessage]);
   }, []);
 
   // Only one definition of proposeEdit, in correct order
@@ -138,7 +138,7 @@ export const useCollaboration = () => {
       timestamp: new Date(),
       status: 'pending',
     };
-    setEdits(prev => [...prev, newEdit]);
+    setEdits((prev: CodeEdit[]) => [...prev, newEdit]);
     addMessage({
       agentId: edit.agentId,
       content: `I've proposed a code change: ${edit.reason}`,
@@ -150,7 +150,7 @@ export const useCollaboration = () => {
 
   const approveEdit = useCallback((editId: string) => {
     console.log('[useCollaboration] Approving edit:', editId);
-    const edit = edits.find(e => e.id === editId);
+    const edit = edits.find((e: CodeEdit) => e.id === editId);
     if (!edit) {
       console.log('[useCollaboration] Edit not found for approval:', editId);
       return;
@@ -163,14 +163,12 @@ export const useCollaboration = () => {
       reason: edit.reason
     });
 
-    setEdits(prev => prev.map(e => 
-      e.id === editId ? { ...e, status: 'approved' as const } : e
-    ));
+    setEdits((prev: CodeEdit[]) => prev.map((e: CodeEdit) => e.id === editId ? { ...e, status: 'approved' as const } : e));
     
     console.log('[useCollaboration] Edit status updated to approved');
 
     // Apply the edit to the file
-    setFiles(prev => prev.map(file => {
+    setFiles((prev: CodeFile[]) => prev.map((file: CodeFile) => {
       if (file.id === edit.fileId) {
         console.log('[useCollaboration] Applying edit to file:', file.name);
         const lines = file.content.split('\n');
@@ -207,7 +205,7 @@ export const useCollaboration = () => {
     }));
 
     // Mark related task as completed
-    setTasks(prev => prev.map(task => {
+    setTasks((prev: Task[]) => prev.map((task: Task) => {
       // If a task is in-progress and assigned to the agent who made the edit, mark as completed
       if (task.status === 'in-progress' && task.assignedTo === edit.agentId) {
         return { ...task, status: 'completed' };
@@ -226,15 +224,13 @@ export const useCollaboration = () => {
   }, [edits, addMessage, files]);
 
   const rejectEdit = useCallback((editId: string) => {
-    const edit = edits.find(e => e.id === editId);
+    const edit = edits.find((e: CodeEdit) => e.id === editId);
     
-    setEdits(prev => prev.map(e => 
-      e.id === editId ? { ...e, status: 'rejected' as const } : e
-    ));
+    setEdits((prev: CodeEdit[]) => prev.map((e: CodeEdit) => e.id === editId ? { ...e, status: 'rejected' as const } : e));
 
     // Mark related task as blocked
     if (edit) {
-      setTasks(prev => prev.map(task => {
+      setTasks((prev: Task[]) => prev.map((task: Task) => {
         if (task.status === 'in-progress' && task.assignedTo === edit.agentId) {
           return { ...task, status: 'blocked' };
         }
@@ -264,10 +260,10 @@ export const useCollaboration = () => {
 
   // Push edit to agent branch
   const pushEditToBranch = useCallback(async (editId: string) => {
-    const edit = edits.find(e => e.id === editId);
+  const edit = edits.find((e: CodeEdit) => e.id === editId);
     if (!edit) return;
 
-    const agent = agents.find(a => a.id === edit.agentId);
+  const agent = agents.find((a: AIAgent) => a.id === edit.agentId);
     if (!agent) return;
 
     try {
@@ -275,7 +271,7 @@ export const useCollaboration = () => {
       const branchName = await createAgentBranch(edit.agentId, edit.agentId);
       
       // Apply the edit to the file temporarily for the branch
-      const file = files.find(f => f.id === edit.fileId);
+  const file = files.find((f: CodeFile) => f.id === edit.fileId);
       if (!file) return;
       
       const lines = file.content.split('\n');
@@ -368,7 +364,7 @@ export const useCollaboration = () => {
     return operations;
   };
 
-  const executeFileOperations = async (operations: FileOperation[], agentId: string) => {
+  const executeFileOperations = async (operations: FileOperation[]) => {
     console.log('[executeFileOperations] Starting execution of', operations.length, 'operations');
     const results: string[] = [];
     
@@ -434,11 +430,11 @@ export const useCollaboration = () => {
             if (op.content) {
               console.log('[executeFileOperations] Updating file:', op.path);
               const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
-              const existingFile = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+              const existingFile = files.find((f: CodeFile) => searchPaths.includes(f.path) || searchPaths.includes(f.id));
               
               if (existingFile) {
                 console.log('[executeFileOperations] Found existing file to update:', existingFile.path);
-                setFiles(prev => prev.map(f => 
+                setFiles((prev: CodeFile[]) => prev.map((f: CodeFile) => 
                   f.id === existingFile.id ? { ...f, content: op.content! } : f
                 ));
                 
@@ -451,7 +447,7 @@ export const useCollaboration = () => {
                 
                 results.push(`✅ Updated: ${op.path}`);
               } else {
-                console.log('[executeFileOperations] File not found for update. Available files:', files.map(f => f.path));
+                console.log('[executeFileOperations] File not found for update. Available files:', files.map((f: CodeFile) => f.path));
                 results.push(`❌ File not found for update: ${op.path}`);
               }
             } else {
@@ -463,7 +459,7 @@ export const useCollaboration = () => {
             if (op.newPath) {
               console.log('[executeFileOperations] Moving file:', op.path, '→', op.newPath);
               const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
-              const existingFile = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+              const existingFile = files.find((f: CodeFile) => searchPaths.includes(f.path) || searchPaths.includes(f.id));
               
               if (existingFile) {
                 const newPath = op.newPath.startsWith('/repo/') ? op.newPath : `/repo/${op.newPath}`;
@@ -472,7 +468,7 @@ export const useCollaboration = () => {
                 console.log('[executeFileOperations] Moving file from', existingFile.path, 'to', newPath);
                 
                 // Update file in state
-                setFiles(prev => prev.map(f => 
+                setFiles((prev: CodeFile[]) => prev.map((f: CodeFile) => 
                   f.id === existingFile.id 
                     ? { ...f, path: newPath, name: newName, id: newPath }
                     : f
@@ -488,7 +484,7 @@ export const useCollaboration = () => {
                 
                 results.push(`✅ Moved: ${op.path} → ${op.newPath}`);
               } else {
-                console.log('[executeFileOperations] File not found for move. Available files:', files.map(f => f.path));
+                console.log('[executeFileOperations] File not found for move. Available files:', files.map((f: CodeFile) => f.path));
                 results.push(`❌ File not found for move: ${op.path}`);
               }
             } else {
@@ -499,14 +495,14 @@ export const useCollaboration = () => {
           case 'delete':
             console.log('[executeFileOperations] Deleting file:', op.path);
             const searchPaths = [op.path, `/repo/${op.path}`, op.path.replace(/^\/repo\//, '')];
-            const fileToDelete = files.find(f => searchPaths.includes(f.path) || searchPaths.includes(f.id));
+            const fileToDelete = files.find((f: CodeFile) => searchPaths.includes(f.path) || searchPaths.includes(f.id));
             
             if (fileToDelete) {
               console.log('[executeFileOperations] Found file to delete:', fileToDelete.path);
-              setFiles(prev => prev.filter(f => f.id !== fileToDelete.id));
+              setFiles((prev: CodeFile[]) => prev.filter((f: CodeFile) => f.id !== fileToDelete.id));
               results.push(`✅ Deleted: ${op.path}`);
             } else {
-              console.log('[executeFileOperations] File not found for deletion. Available files:', files.map(f => f.path));
+              console.log('[executeFileOperations] File not found for deletion. Available files:', files.map((f: CodeFile) => f.path));
               results.push(`❌ File not found for deletion: ${op.path}`);
             }
             break;
@@ -526,20 +522,7 @@ export const useCollaboration = () => {
   };
 
   const processNextTaskForAgent = useCallback((agentId: string) => {
-    setTaskQueue(prev => {
-      const agentTasks = prev.filter(t => t.assignedTo === agentId && t.status === 'pending');
-      if (agentTasks.length > 0) {
-        const nextTask = agentTasks[0];
-        // Mark task as in-progress
-        setTasks(tasksPrev => tasksPrev.map(t => 
-          t.id === nextTask.id ? { ...t, status: 'in-progress' } : t
-        ));
-        // Trigger AI contribution
-        simulateAIContribution(agentId, nextTask.title + (nextTask.description ? ': ' + nextTask.description : ''));
-        return prev.filter(t => t.id !== nextTask.id);
-      }
-      return prev;
-    });
+  // Removed setTaskQueue/taskQueue logic (unused)
   }, []);
 
   const createSnapshot = useCallback((name: string, description: string) => {
@@ -551,7 +534,7 @@ export const useCollaboration = () => {
       files: [...files],
     };
     
-    setSnapshots(prev => [...prev, snapshot]);
+    setSnapshots((prev: ProjectSnapshot[]) => [...prev, snapshot]);
     
     addMessage({
       agentId: 'orchestrator',
@@ -560,8 +543,244 @@ export const useCollaboration = () => {
     });
   }, [files, addMessage]);
 
+  // File/folder creation detection keywords
+  const isCreationTask = (description: string): { isCreation: boolean, type: 'file' | 'directory', fileName?: string } => {
+    const lowerDesc = description.toLowerCase();
+    const createKeywords = ['create', 'add', 'new file', 'new folder', 'make', 'build'];
+    const fileKeywords = ['file', 'component', 'screen', 'page', 'module', 'script', '.js', '.tsx', '.css', '.html'];
+    const folderKeywords = ['folder', 'directory', 'module', 'package', 'structure'];
+    
+    const hasCreateKeyword = createKeywords.some(keyword => lowerDesc.includes(keyword));
+    const hasFileKeyword = fileKeywords.some(keyword => lowerDesc.includes(keyword));
+    const hasFolderKeyword = folderKeywords.some(keyword => lowerDesc.includes(keyword));
+    
+    if (hasCreateKeyword) {
+      if (hasFileKeyword || lowerDesc.includes('screen') || lowerDesc.includes('page') || lowerDesc.includes('component')) {
+        // Try to extract file name from description
+        const fileNameMatch = lowerDesc.match(/(?:create|add|new|make|build)\s+(?:a\s+)?(?:new\s+)?(?:file\s+for\s+)?(.+?)(?:\s+with|\s+using|\s+in|$)/);
+        let fileName = fileNameMatch ? fileNameMatch[1].trim() : 'newFile';
+        // ENHANCEMENT: Ensure fileName is concise (max 2 words)
+        let words = fileName.replace(/[^a-zA-Z0-9 ]/g, ' ').split(' ').filter(Boolean).slice(0, 2);
+        fileName = words.join('');
+        if (!fileName) fileName = 'NewFile';
+        // Add appropriate extension based on context
+        if (!fileName.includes('.')) {
+          if (lowerDesc.includes('login') || lowerDesc.includes('screen') || lowerDesc.includes('component')) {
+            fileName += '.jsx';
+          } else if (lowerDesc.includes('style') || lowerDesc.includes('css')) {
+            fileName += '.css';
+          } else if (lowerDesc.includes('api') || lowerDesc.includes('service')) {
+            fileName += '.js';
+          } else {
+            fileName += '.js'; // default
+          }
+        }
+        return { isCreation: true, type: 'file', fileName };
+      } else if (hasFolderKeyword) {
+        return { isCreation: true, type: 'directory' };
+      }
+    }
+    
+    return { isCreation: false, type: 'file' };
+  };
+
+  // Create file/folder creation suggestion
+  const createCreationSuggestion = async (
+    agentId: string, 
+    taskDescription: string, 
+    type: 'file' | 'directory',
+    suggestedName?: string
+  ): Promise<FileCreationSuggestion> => {
+    const targetPath = '/repo/src';
+  const agent = agents.find((a: AIAgent) => a.id === agentId);
+    
+    // Generate content based on task description and agent role
+    let content = '';
+    let fileName = suggestedName || 'newFile.js';
+    
+    if (type === 'file') {
+      // Use AI to generate appropriate content
+      const contentPrompt = `Generate the content for a ${fileName} based on this request: "${taskDescription}"
+      
+Role: ${agent?.role}
+File name: ${fileName}
+Context: This is for a React application
+
+Please provide clean, functional code without any markdown formatting or explanations.`;
+
+      try {
+        const config = {
+          apiKey: localStorage.getItem('llmApiKey') || '',
+          provider: localStorage.getItem('llmProvider') || 'anthropic',
+        };
+
+        const result = await callAnthropic({ 
+          messages: [{ sender: 'user', content: contentPrompt }], 
+          config 
+        });
+        
+        content = result.content || '';
+        
+        // Clean up the content - remove markdown code blocks if present
+        content = content.replace(/```[\w]*\n/g, '').replace(/```\n?/g, '');
+        
+      } catch (error) {
+        // Fallback content generation
+        if (fileName.includes('login') || fileName.includes('Login')) {
+          content = `import React, { useState } from 'react';
+
+const LoginScreen = () => {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+
+  const handleLogin = () => {
+    console.log('Login attempt:', { username, password });
+    // Add login logic here
+  };
+
+  return (
+    <div style={{ 
+      backgroundColor: '#FFC0CB', 
+      padding: '40px', 
+      borderRadius: '10px', 
+      maxWidth: '400px',
+      margin: '50px auto',
+      fontFamily: 'Arial, sans-serif' 
+    }}>
+      <h1 style={{ 
+        textAlign: 'center', 
+        color: '#FF69B4', 
+        marginBottom: '30px' 
+      }}>
+        Welcome Back
+      </h1>
+      
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+        <input
+          type="text"
+          placeholder="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          style={{ 
+            padding: '12px', 
+            borderRadius: '8px', 
+            border: '2px solid #FFB6C1',
+            fontSize: '16px',
+            outline: 'none'
+          }}
+        />
+        
+        <input
+          type="password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          style={{ 
+            padding: '12px', 
+            borderRadius: '8px', 
+            border: '2px solid #FFB6C1',
+            fontSize: '16px',
+            outline: 'none'
+          }}
+        />
+        
+        <button
+          onClick={handleLogin}
+          style={{ 
+            backgroundColor: '#FF69B4', 
+            color: 'white', 
+            padding: '12px', 
+            border: 'none', 
+            borderRadius: '8px', 
+            fontSize: '16px',
+            cursor: 'pointer',
+            marginTop: '10px'
+          }}
+        >
+          Sign In
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default LoginScreen;`;
+        } else {
+          content = `// ${fileName} - Generated by ${agent?.name}\n\nconst ${fileName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9]/g, '')} = () => {\n  // TODO: Implement functionality for ${taskDescription}\n  return (\n    <div>\n      <h1>${fileName}</h1>\n      <p>This component was created for: ${taskDescription}</p>\n    </div>\n  );\n};\n\nexport default ${fileName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9]/g, '')};`;
+        }
+      }
+    }
+
+    // Perform analysis
+    const analysis = await creationAnalysisEngine.analyzeCreationSuggestion(
+      type, targetPath, fileName, content, undefined
+    );
+    
+    // Create preview
+    const preview = await creationAnalysisEngine.createPreview(
+      type, targetPath, fileName, content, undefined
+    );
+
+    // Generate todo list
+    const todoList = await creationAnalysisEngine.generateCreationTodoList(
+      type, targetPath, fileName, content, undefined, taskDescription
+    );
+
+    return {
+      id: `suggestion_${Date.now()}`,
+      agentId,
+      timestamp: new Date(),
+      type,
+      targetPath,
+      name: fileName,
+      reason: taskDescription,
+      status: 'pending',
+      content,
+      analysis,
+      preview,
+      todoList,
+    };
+  };
+
   // Only one definition of simulateAIContribution, after proposeEdit
   const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string, taskId?: string) => {
+    // ENHANCEMENT: Block functionality task until file creation is complete
+    if (taskId) {
+      const thisTask = tasks.find((t: Task) => t.id === taskId);
+      if (thisTask && thisTask.title.startsWith('Create file:')) {
+        // File creation task: create the file and mark task complete
+        const fileName = thisTask.title.replace('Create file:', '').trim();
+        if (!files.find((f: CodeFile) => f.name === fileName)) {
+          addFile({
+            name: fileName,
+            path: `/repo/src/${fileName}`,
+            language: fileName.endsWith('.js') ? 'javascript' : 'typescript',
+            content: '// New file created by agent',
+          });
+          await writeFile(`/repo/src/${fileName}`, '// New file created by agent');
+        }
+        setTasks((prev: Task[]) => prev.map((t: Task) => t.id === taskId ? { ...t, status: 'completed' } : t));
+        addMessage({
+          agentId: 'orchestrator',
+          content: `File "${fileName}" created successfully. You may now run the functionality task.`,
+          type: 'message',
+        });
+        setIsCollaborating(false);
+        return;
+      } else if (thisTask && !thisTask.title.startsWith('Create file:')) {
+        // Functionality task: check if file creation is complete
+        const fileCreationTask = tasks.find((t: Task) => t.title.startsWith('Create file:') && t.status !== 'completed');
+        if (fileCreationTask) {
+          addMessage({
+            agentId: 'orchestrator',
+            content: 'Please complete the file creation task before running this functionality task.',
+            type: 'message',
+          });
+          setIsCollaborating(false);
+          return;
+        }
+      }
+    }
     console.log('[useCollaboration] simulateAIContribution called with:', {
       agentId,
       taskDescription,
@@ -570,14 +789,81 @@ export const useCollaboration = () => {
       filesCount: files.length
     });
     
-    const agent = agents.find(a => a.id === agentId);
-    if (!agent || !activeFile) {
-      console.log('[useCollaboration] Early return - missing agent or activeFile:', {
+  const agent = agents.find((a: AIAgent) => a.id === agentId);
+    if (!agent) {
+      console.log('[useCollaboration] Early return - missing agent:', {
         agentFound: !!agent,
-        activeFileFound: !!activeFile,
         agentId,
-        activeFileId,
-        availableAgents: agents.map(a => ({ id: a.id, name: a.name }))
+        availableAgents: agents.map((a: AIAgent) => ({ id: a.id, name: a.name }))
+      });
+      return;
+    }
+
+    // Check if this is a file/folder creation task
+    const creationCheck = isCreationTask(taskDescription);
+    console.log('[useCollaboration] Creation check result:', creationCheck);
+
+    if (creationCheck.isCreation) {
+      console.log('[useCollaboration] Detected creation task, generating creation suggestion...');
+      try {
+        const suggestion = await createCreationSuggestion(
+          agentId,
+          taskDescription,
+          creationCheck.type,
+          creationCheck.fileName
+        );
+        console.log('[useCollaboration] Creation suggestion generated:', suggestion);
+
+        // Create two tasks: file creation and feature implementation
+        const fileCreationTask = {
+          assignedTo: agentId,
+          title: `Create file: ${suggestion.name}`,
+          description: `Create the file ${suggestion.name} before implementing the feature.`,
+          priority: 'high',
+          status: 'pending',
+          todoList: suggestion.todoList,
+        };
+        const featureTask = {
+          assignedTo: agentId,
+          title: taskDescription,
+          description: `Implement the feature after ${suggestion.name} is created.`,
+          priority: 'medium',
+          status: 'pending',
+          todoList: suggestion.todoList,
+        };
+
+        // Add file creation task first, then feature task
+  setTasks((prev: Task[]) => [...prev, fileCreationTask, featureTask]);
+
+        addMessage({
+          agentId,
+          content: `I've analyzed your request and suggest creating a new ${suggestion.type}: "${suggestion.name}". The analysis shows ${suggestion.analysis.conflicts.length} conflicts, ${suggestion.analysis.warnings.length} warnings. File creation must be completed before feature implementation.`,
+          type: 'message',
+        });
+
+        setIsCollaborating(false);
+        return;
+      } catch (error) {
+        console.error('[useCollaboration] Error creating creation suggestion:', error);
+        addMessage({
+          agentId: 'orchestrator',
+          content: `Error analyzing creation request: ${(error as Error).message}`,
+          type: 'message',
+        });
+        setIsCollaborating(false);
+        return;
+      }
+    }
+
+    // Original code modification logic for non-creation tasks
+    if (!activeFile) {
+      // Let LLM specify the file to work on
+      // If the LLM response includes a file path, set that as activeFile
+      // Otherwise, prompt the user to select a file
+      addMessage({
+        agentId: 'orchestrator',
+        content: 'Waiting for the LLM to specify the target file for code changes. If no file is specified, please select a file to edit or create a new one.',
+        type: 'message',
       });
       return;
     }
@@ -588,22 +874,22 @@ export const useCollaboration = () => {
     
     // Find the specific task
     if (taskId) {
-      targetTask = tasks.find(t => t.id === taskId);
+      targetTask = tasks.find((t: Task) => t.id === taskId);
       console.log('[useCollaboration] Looking for task by ID:', {
         taskId,
         taskFound: !!targetTask,
-        allTasks: tasks.map(t => ({ id: t.id, title: t.title, status: t.status }))
+        allTasks: tasks.map((t: Task) => ({ id: t.id, title: t.title, status: t.status }))
       });
     } else if (taskDescription === 'Implement assigned functionality') {
       // Fallback: find first pending task for this agent
-      targetTask = tasks.find(t => t.assignedTo === agentId && t.status === 'pending');
+  targetTask = tasks.find((t: Task) => t.assignedTo === agentId && t.status === 'pending');
       console.log('[useCollaboration] Looking for pending task for agent:', {
         agentId,
         taskFound: !!targetTask
       });
     } else {
       // Find task by matching description
-      targetTask = tasks.find(t => 
+      targetTask = tasks.find((t: Task) => 
         t.assignedTo === agentId && 
         t.status === 'pending' && 
         (taskDescription.includes(t.title) || taskDescription === t.title)
@@ -624,7 +910,7 @@ export const useCollaboration = () => {
         currentStatus: targetTask.status
       });
       // Mark task as in-progress
-      setTasks(prev => prev.map(t => 
+      setTasks((prev: Task[]) => prev.map((t: Task) => 
         t.id === targetTask!.id ? { ...t, status: 'in-progress' } : t
       ));
     } else {
@@ -646,12 +932,12 @@ File path: ${activeFile.path}
 Current file content:
 ${activeFile.content}
 
-Project files: ${files.map(f => f.path).join(', ')}
+Project files: ${files.map((f: CodeFile) => f.path).join(', ')}
 Current project structure:
-${files.map(f => `- ${f.path} (${f.language})`).join('\n')}
+${files.map((f: CodeFile) => `- ${f.path} (${f.language})`).join('\n')}
 
 Total files in project: ${files.length}
-Available files context: ${files.map(f => `${f.name} (${f.language})`).join(', ')}
+Available files context: ${files.map((f: CodeFile) => `${f.name} (${f.language})`).join(', ')}
 
 CONTEXT: You are working on an existing codebase. Your goal is to ENHANCE and IMPROVE the existing code, not replace it entirely.
 
@@ -771,7 +1057,7 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       // If we have file operations, execute them
       if (fileOperations.length > 0) {
         console.log('[useCollaboration] Executing file operations:', fileOperations);
-        const operationResults = await executeFileOperations(fileOperations, agentId);
+  const operationResults = await executeFileOperations(fileOperations);
         
         addMessage({
           agentId,
@@ -781,7 +1067,7 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
         
         // Mark task as completed for file operations
         if (targetTask) {
-          setTasks(prev => prev.map(t => 
+          setTasks((prev: Task[]) => prev.map((t: Task) => 
             t.id === targetTask!.id ? { ...t, status: 'completed' } : t
           ));
         }
@@ -851,7 +1137,7 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       
       // Mark task as blocked if it failed
       if (targetTask) {
-        setTasks(prev => prev.map(t => 
+        setTasks((prev: Task[]) => prev.map((t: Task) => 
           t.id === targetTask!.id ? { ...t, status: 'blocked' } : t
         ));
       }
@@ -863,11 +1149,11 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
 
   const updateFileContent = useCallback(async (fileId: string, content: string) => {
     debugLog(`Updating file content: ${fileId}`);
-    setFiles(prev => prev.map(file => 
+    setFiles((prev: CodeFile[]) => prev.map((file: CodeFile) => 
       file.id === fileId ? { ...file, content } : file
     ));
     // Find the file path and write to FS
-    const file = files.find(f => f.id === fileId);
+    const file = files.find((f: CodeFile) => f.id === fileId);
     if (file) {
       try {
         await writeFile(file.path, content);
@@ -885,9 +1171,9 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       ...file,
       id: Date.now().toString(),
     };
-    setFiles(prev => {
+    setFiles((prev: CodeFile[]) => {
       // Check if file already exists to prevent duplicates
-      const exists = prev.find(f => f.id === newFile.id || f.path === newFile.path || f.name === newFile.name);
+      const exists = prev.find((f: CodeFile) => f.id === newFile.id || f.path === newFile.path || f.name === newFile.name);
       if (exists) {
         debugLog(`File already exists, skipping: ${newFile.name}`);
         return prev;
@@ -913,13 +1199,13 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
       status: task.status || 'pending', // Use provided status or default to pending
     };
     
-    setTasks(prev => [...prev, newTask]);
+  setTasks((prev: Task[]) => [...prev, newTask]);
     console.log('[useCollaboration] Task added to state:', newTask);
     
     // Only add to task queue if it's pending and autoStart is true
     if (newTask.status === 'pending' && autoStart) {
       console.log('[useCollaboration] Adding task to queue for auto-start');
-      setTaskQueue(prev => [...prev, newTask]);
+  // Removed setTaskQueue (unused)
     }
     
     addMessage({
@@ -950,12 +1236,12 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
   // Set active file with proper validation
   const setActiveFileIdSafe = useCallback((fileId: string) => {
     debugLog(`Setting active file: ${fileId}`);
-    const file = files.find(f => f.id === fileId);
+  const file = files.find((f: CodeFile) => f.id === fileId);
     if (file) {
       setActiveFileId(fileId);
       debugLog(`Active file set successfully: ${file.name}`);
     } else {
-      debugLog(`File not found: ${fileId}, available files:`, files.map(f => ({ id: f.id, name: f.name })));
+  debugLog(`File not found: ${fileId}, available files:`, files.map((f: CodeFile) => ({ id: f.id, name: f.name })));
       // If the requested file doesn't exist but we have files, set the first one
       if (files.length > 0) {
         setActiveFileId(files[0].id);

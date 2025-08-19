@@ -11,6 +11,7 @@ import { MultiFileEditor } from './components/MultiFileEditor';
 import { Code, MessageSquare, Users, GitBranch } from 'lucide-react';
 import { CommitPushPanel } from './components/CommitPushPanel';
 import { useMultiFileProject } from './hooks/useMultiFileProject';
+import { AgentCreationDemo } from './components/AgentCreationDemo';
 
 // Removed GitInitPanel and AgentBranchPanel
 import { extractTaskAssignment } from './utils/anthropic';
