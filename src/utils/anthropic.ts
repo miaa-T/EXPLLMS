@@ -92,8 +92,21 @@ export async function extractTaskAssignment({ message, config }: { message: stri
     // Extract JSON from response
     const match = responseContent.match(/\{[\s\S]*?\}/);
     if (match) {
-      const parsed = JSON.parse(match[0]);
-      console.log('[anthropic] Parsed JSON:', parsed);
+      // Sanitize JSON string to remove control characters
+      let safeJson = match[0].replace(/[\r\n\t\b\f]/g, ' ');
+      try {
+        const parsed = JSON.parse(safeJson);
+        console.log('[anthropic] Parsed JSON:', parsed);
+        // Check if the response indicates no task should be created
+        if (!parsed.assignedTo || parsed.assignedTo === 'null' || parsed.assignedTo === null) {
+          console.log('[anthropic] No task assignment detected');
+          return null;
+        }
+        return parsed;
+      } catch (err) {
+        console.error('[anthropic] Failed to parse sanitized JSON:', err, safeJson);
+        return null;
+      }
       
       // Check if the response indicates no task should be created
       if (!parsed.assignedTo || parsed.assignedTo === 'null' || parsed.assignedTo === null) {

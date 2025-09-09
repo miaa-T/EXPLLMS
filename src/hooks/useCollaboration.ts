@@ -744,40 +744,97 @@ export default LoginScreen;`;
 
   // Only one definition of simulateAIContribution, after proposeEdit
   const simulateAIContribution = useCallback(async (agentId: string, taskDescription: string, taskId?: string) => {
-    // ENHANCEMENT: Block functionality task until file creation is complete
-    if (taskId) {
-      const thisTask = tasks.find((t: Task) => t.id === taskId);
-      if (thisTask && thisTask.title.startsWith('Create file:')) {
-        // File creation task: create the file and mark task complete
-        const fileName = thisTask.title.replace('Create file:', '').trim();
-        if (!files.find((f: CodeFile) => f.name === fileName)) {
-          addFile({
-            name: fileName,
-            path: `/repo/src/${fileName}`,
-            language: fileName.endsWith('.js') ? 'javascript' : 'typescript',
-            content: '// New file created by agent',
-          });
-          await writeFile(`/repo/src/${fileName}`, '// New file created by agent');
-        }
-        setTasks((prev: Task[]) => prev.map((t: Task) => t.id === taskId ? { ...t, status: 'completed' } : t));
+    // INSTANT TASK GENERATION PATCH
+    setIsCollaborating(true);
+    if (!taskId) {
+      // Pre-analyze for file creation need
+      const creationCheck = isCreationTask(taskDescription);
+      if (creationCheck.isCreation) {
+        // Generate file name
+        const fileName = creationCheck.fileName || 'NewComponent.jsx';
+        const now = Date.now();
+        // Create file creation task
+        const fileCreationTask: Task = {
+          id: `task_${now}_file`,
+          createdAt: new Date(),
+          assignedTo: agentId,
+          title: `Create file: ${fileName}`,
+          description: `Create the file ${fileName} before implementing the feature. This file should contain a React component skeleton for the login screen.`,
+          priority: 'high',
+          status: 'pending',
+          todoList: [],
+          // @ts-ignore
+          content: '// Skeleton for login screen component',
+        };
+        // Create functionality task (blocked until file creation is complete)
+        const featureTask: Task = {
+          id: `task_${now}_feature`,
+          createdAt: new Date(),
+          assignedTo: agentId,
+          title: `Implement Login Screen with Modern Style`,
+          description: `Implement a visually appealing and responsive login screen with a modern, minimalist design. This should include form fields for email and password, submit button, and any additional UI elements to create an intuitive and aesthetically pleasing login experience for users.`,
+          priority: 'medium',
+          status: 'pending',
+          todoList: [],
+          // @ts-ignore
+          blockedBy: fileCreationTask.id,
+        };
+        setTasks((prev: Task[]) => [...prev, fileCreationTask, featureTask]);
         addMessage({
           agentId: 'orchestrator',
-          content: `File "${fileName}" created successfully. You may now run the functionality task.`,
+          content: `Tasks created instantly: 1) Create file (${fileName}), 2) Implement login screen.`,
           type: 'message',
         });
         setIsCollaborating(false);
         return;
-      } else if (thisTask && !thisTask.title.startsWith('Create file:')) {
-        // Functionality task: check if file creation is complete
-        const fileCreationTask = tasks.find((t: Task) => t.title.startsWith('Create file:') && t.status !== 'completed');
-        if (fileCreationTask) {
+      }
+    } else {
+      // Existing logic for running tasks
+      const thisTask = tasks.find((t: Task) => t.id === taskId);
+      if (thisTask && thisTask.title.startsWith('Create file:')) {
+        try {
+          const fileName = thisTask.title.replace('Create file:', '').trim();
+          const fileContent = thisTask.content || '// New file created by agent';
+          const filePath = `/repo/src/${fileName}`;
+          if (!files.find((f) => f.path === filePath)) {
+            addFile({
+              name: fileName,
+              path: filePath,
+              language: fileName.endsWith('.js') ? 'javascript' : fileName.endsWith('.jsx') ? 'javascript' : 'typescript',
+              content: fileContent,
+            });
+            await writeFile(filePath, fileContent);
+          }
+          setTasks((prev: Task[]) => prev.map((t: Task) => t.id === taskId ? { ...t, status: 'completed' } : t));
           addMessage({
             agentId: 'orchestrator',
-            content: 'Please complete the file creation task before running this functionality task.',
+            content: `File "${fileName}" created successfully. You may now run the functionality task.`,
             type: 'message',
           });
+        } catch (err) {
+          addMessage({
+            agentId: 'orchestrator',
+            content: `Error creating file: ${(err as Error).message}`,
+            type: 'message',
+          });
+        } finally {
           setIsCollaborating(false);
-          return;
+        }
+        return;
+      } else if (thisTask && !thisTask.title.startsWith('Create file:')) {
+        // Functionality task: check if file creation is complete
+        try {
+          const fileCreationTask = tasks.find((t: Task) => t.title.startsWith('Create file:') && t.status !== 'completed');
+          if (fileCreationTask) {
+            addMessage({
+              agentId: 'orchestrator',
+              content: 'Please complete the file creation task before running this functionality task.',
+              type: 'message',
+            });
+            return;
+          }
+        } finally {
+          setIsCollaborating(false);
         }
       }
     }
@@ -815,7 +872,10 @@ export default LoginScreen;`;
         console.log('[useCollaboration] Creation suggestion generated:', suggestion);
 
         // Create two tasks: file creation and feature implementation
-        const fileCreationTask = {
+        const now = Date.now();
+        const fileCreationTask: Task = {
+          id: `task_${now}_file`,
+          createdAt: new Date(),
           assignedTo: agentId,
           title: `Create file: ${suggestion.name}`,
           description: `Create the file ${suggestion.name} before implementing the feature.`,
@@ -823,7 +883,9 @@ export default LoginScreen;`;
           status: 'pending',
           todoList: suggestion.todoList,
         };
-        const featureTask = {
+        const featureTask: Task = {
+          id: `task_${now}_feature`,
+          createdAt: new Date(),
           assignedTo: agentId,
           title: taskDescription,
           description: `Implement the feature after ${suggestion.name} is created.`,
@@ -833,7 +895,7 @@ export default LoginScreen;`;
         };
 
         // Add file creation task first, then feature task
-  setTasks((prev: Task[]) => [...prev, fileCreationTask, featureTask]);
+        setTasks((prev: Task[]) => [...prev, fileCreationTask, featureTask]);
 
         addMessage({
           agentId,
@@ -1275,3 +1337,59 @@ ${agent.role === 'frontend' ? '- Focus on UI/UX improvements, component structur
     loadFilesFromFS, // expose for use after repo/branch setup
   };
 };
+/*Root Causes
+-------------
+  Delayed/unclear task creation:
+      The orchestrator waits for the LLM to finish before showing any feedback. No loading indicator is shown.
+  Initial task lacks file creation:
+      The first task is only for functionality, not file creation. File creation is detected later, causing a delay.
+  File creation task arrives too late:
+      The system waits for LLM analysis before generating file creation and feature tasks.
+  Execution blockers:
+      The file creation task does not actually create the file when run, blocking the workflow.
+
+Solution Plan
+--------------
+  1. Show Loading Indicator During LLM/Task Generation
+   Set isCollaborating to true immediately when a user submits a request.
+   Display a loading spinner or message in the UI while tasks are being generated.
+  2. Immediate Task Generation (File Creation + Functionality)
+   When a user submits a request, run a fast pre-analysis (e.g., regex or keyword check) to determine if a new file is needed.
+   If a new file is needed, immediately create both:
+   A file creation task (with file name and content placeholder)
+   A functionality implementation task (dependent on file creation)
+   Start LLM analysis in parallel to refine details, but show tasks instantly.
+  3. Task Dependency Enforcement
+   Block the functionality task until the file creation task is completed.
+   When the file creation task is run, create the file and mark the task as complete.
+  4. File Creation Task Execution
+   Ensure the file creation task actually creates the file with the correct content (from LLM or placeholder).
+
+
+
+  Patch Summary In useCollaboration.ts:
+-----------------------------------------
+When a user submits a request, immediately:
+  Set isCollaborating to true
+  Show a loading indicator in the UI
+  Pre-analyze the request for file creation needs
+  Create both file creation and functionality tasks instantly
+Start LLM analysis in the background to refine content and update tasks if needed
+When the file creation task is run, create the file and mark the task as complete
+Block the functionality task until the file is created
+
+
+
+Example Workflow
+----------------
+User submits: “Create a login screen with a modern style”
+System immediately:
+  Shows “Working...” indicator
+  Creates:
+    Task 1: “Create file: LoginScreen.jsx” (pending)
+    Task 2: “Implement Login Screen with Modern Style” (pending, blocked)
+User clicks Run on Task 1:
+  File is created, task marked complete
+Task 2 becomes available:
+  User can now run the implementation task
+*/

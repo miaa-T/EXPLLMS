@@ -203,7 +203,8 @@ export const AgentPanel = ({
           {tasks.map((task) => {
             const assignedAgent = agents.find(a => a.id === task.assignedTo);
             return (
-              <div key={task.id} className="p-3 border border-gray-200 rounded-lg">
+              <div key={`${task.id}-${task.createdAt instanceof Date ? task.createdAt.getTime() : task.createdAt}`}
+                   className="p-3 border border-gray-200 rounded-lg">
                 <div className="flex items-start justify-between mb-2">
                   <h5 className="font-medium text-gray-900 text-sm">{task.title}</h5>
                   <div className="flex items-center space-x-1">

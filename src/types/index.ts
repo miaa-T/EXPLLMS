@@ -49,6 +49,9 @@ export interface Task {
   status: 'pending' | 'in-progress' | 'completed' | 'blocked';
   priority: 'low' | 'medium' | 'high';
   createdAt: Date;
+  todoList?: any;
+  content?: string;
+  blockedBy?: string;
 }
 
 export interface ProjectSnapshot {
