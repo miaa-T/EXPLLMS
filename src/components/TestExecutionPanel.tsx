@@ -94,7 +94,7 @@ const TestExecutionPanel: React.FC<TestExecutionPanelProps> = ({ onClose }) => {
       <div className="mb-4">
         <h3 className="font-medium mb-2">Test Results</h3>
         <div className="bg-white rounded-md shadow-sm">
-          {results.map((result, index) => (
+          {results?.map((result, index) => (
             <div
               key={`${result.fileName}-${result.name}-${index}`}
               className={`p-3 border-b last:border-b-0 ${

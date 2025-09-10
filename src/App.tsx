@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
+import { Button } from './components/Button';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { GitHubRepoInitPanel } from './components/GitHubRepoInitPanel';
 import { useCollaboration } from './hooks/useCollaboration';
@@ -12,6 +14,7 @@ import { Code, MessageSquare, Users, GitBranch, TestTube } from 'lucide-react';
 import { CommitPushPanel } from './components/CommitPushPanel';
 import { useMultiFileProject } from './hooks/useMultiFileProject';
 import { ToastContainer } from 'react-toastify';
+import { TestPanel } from './components/TestPanel';
 import 'react-toastify/dist/ReactToastify.css';
 import { AgentCreationDemo } from './components/AgentCreationDemo';
 import TestExecutionPanel from './components/TestExecutionPanel';
@@ -190,6 +193,10 @@ function App() {
     setOutput('Running multi-file code...');
     // TODO: Implement multi-file execution logic
   }, []);
+
+  const handleAddFile = async (file: { name: string; path: string; content: string; language: string }) => {
+    multiFileProject.addFile(file);
+  };
 
   // Handler for when commit is completed
   const handleCommitCompleted = () => {
@@ -439,8 +446,50 @@ function App() {
           />
         </div>
 
-        {/* Middle Panel - Chat */}
-        <div className="w-96 border-l border-gray-200">
+        {/* Middle Panel - Tests and Chat */}
+        <div className="w-96 border-l border-gray-200 flex flex-col">
+          <TestPanel
+            currentFile={activeFileId ? files.find(f => f.id === activeFileId)?.path : undefined}
+            fileContent={activeFileId ? files.find(f => f.id === activeFileId)?.content : undefined}
+            onTestGenerated={async (testCode, testFilePath) => {
+              if (!testCode || !testFilePath) {
+                toast.error('Invalid test generation response');
+                return;
+              }
+              
+              try {
+                // Add the test file to the project with the correct path
+                const currentFilePath = files.find(f => f.id === activeFileId)?.path;
+                if (!currentFilePath) {
+                  toast.error('Could not determine current file path');
+                  return;
+                }
+                
+                const dirPath = currentFilePath.substring(0, currentFilePath.lastIndexOf('/'));
+                const fullPath = `${dirPath}/${testFilePath}`;
+                
+                debugLog('Creating test file:', { fullPath, testCode });
+                const newFile = {
+                  name: testFilePath,
+                  path: fullPath,
+                  content: testCode,
+                  language: testFilePath.endsWith('.tsx') ? 'typescript' : 'javascript'
+                };
+
+                // Use the hook's addFile method to create the test file
+                await addFile(newFile);
+                
+                // The file should now be in the file tree
+                // Open it automatically
+                await openFile(fullPath);
+
+                toast.success('Test file created successfully');
+              } catch (error) {
+                console.error('Error creating test file:', error);
+                toast.error('Failed to create test file');
+              }
+            }}
+          />
           <ChatInterface
             messages={messages}
             agents={agents}

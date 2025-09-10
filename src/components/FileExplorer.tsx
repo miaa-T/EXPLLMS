@@ -57,7 +57,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     const initializeFileSystem = async () => {
       try {
         await fileSystemManager.initialize();
-        const tree = fileSystemManager.getFileTree();
+        const tree = await fileSystemManager.buildFileTree();
         setFileTree(tree);
       } catch (error) {
         console.error('Failed to initialize file system:', error);

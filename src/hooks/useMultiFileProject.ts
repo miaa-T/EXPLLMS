@@ -2,6 +2,11 @@ import { useState, useCallback, useEffect } from 'react';
 import { FileNode, FileOperation, ProjectStructure, ProjectSettings } from '../types/project';
 import { fileSystemManager } from '../utils/fileSystem';
 
+// Debug logging utility
+function debugLog(message: string, data?: any) {
+  console.log(`[MultiFileProject Debug] ${message}`, data || '');
+}
+
 interface UseMultiFileProjectReturn {
   // Project state
   project: ProjectStructure | null;
@@ -18,6 +23,7 @@ interface UseMultiFileProjectReturn {
   createFile: (path: string, content?: string) => Promise<FileNode>;
   createDirectory: (path: string) => Promise<FileNode>;
   openFile: (fileId: string) => Promise<void>;
+  addFile: (file: { name: string; path: string; content: string; language: string }) => Promise<void>;
   closeFile: (fileId: string) => void;
   saveFile: (fileId: string, content: string) => Promise<void>;
   deleteFile: (path: string) => Promise<void>;
@@ -55,7 +61,7 @@ export const useMultiFileProject = (): UseMultiFileProjectReturn => {
       try {
         setIsLoading(true);
         await fileSystemManager.initialize();
-        const tree = fileSystemManager.getFileTree();
+        const tree = await fileSystemManager.buildFileTree();
         setFileTree(tree);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to initialize file system');
@@ -76,14 +82,28 @@ export const useMultiFileProject = (): UseMultiFileProjectReturn => {
   }, []);
 
   // Handle file system changes
-  const handleFileSystemChange = useCallback((event: FileOperation) => {
-    // Refresh file tree
-    const refreshTree = async () => {
+  const handleFileSystemChange = useCallback(async (event: FileOperation) => {
+    try {
+      // Refresh file tree
       const tree = await fileSystemManager.buildFileTree();
       setFileTree(tree);
-    };
 
-    refreshTree();
+      // If this is a file creation event, ensure the file is in our list
+      if (event.type === 'create') {
+        const newFile = tree?.children?.find(node => node.path === event.targetPath);
+        if (newFile) {
+          setOpenFiles(prev => {
+            const exists = prev.some(f => f.path === newFile.path);
+            if (!exists) {
+              return [...prev, newFile];
+            }
+            return prev;
+          });
+        }
+      }
+    } catch (error) {
+      console.error('Error handling file system change:', error);
+    }
 
     // Handle specific operations
     switch (event.type) {
@@ -273,7 +293,7 @@ export const useMultiFileProject = (): UseMultiFileProjectReturn => {
       }
 
       // Load content
-      const content = await fileSystemManager.getFileContent?.(file.path) || '';
+      const content = await fileSystemManager.readFile(file.path);
       setFileContents(prev => new Map(prev).set(fileId, content));
 
       // Add to open files
@@ -362,6 +382,51 @@ export const useMultiFileProject = (): UseMultiFileProjectReturn => {
     return fileSystemManager.getFileDependents(filePath);
   }, []);
 
+  const [files, setFiles] = useState<FileNode[]>([]);
+
+  // Add new file to the project
+  const addFile = useCallback(async (file: { name: string; path: string; content: string; language: string }) => {
+    try {
+      debugLog('Adding new file:', file);
+      
+      // Use the provided path or fallback to /repo/filename
+      const fullPath = file.path.startsWith('/repo/') ? file.path : `/repo/${file.name}`;
+      
+      // Create the file and get the node back
+      const newFile = await fileSystemManager.createFile(fullPath, file.content);
+      
+      // Rebuild the file tree
+      const newTree = await fileSystemManager.buildFileTree();
+      setFileTree(newTree);
+      
+      if (newFile) {
+        // First update the files list to include the new file
+        setFiles(prev => {
+          const exists = prev.some(f => f.path === newFile.path);
+          if (!exists) {
+            return [...prev, { ...newFile, id: newFile.path }];
+          }
+          return prev;
+        });
+        
+        // Then add to open files and make active
+        setOpenFiles(prev => {
+          const openFileExists = prev.some(f => f.path === newFile.path);
+          if (!openFileExists) {
+            return [...prev, newFile];
+          }
+          return prev;
+        });
+        
+        // Finally, set as active file
+        setActiveFileId(newFile.path);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add file');
+      throw err;
+    }
+  }, []);
+
   return {
     // State
     project,
@@ -385,6 +450,7 @@ export const useMultiFileProject = (): UseMultiFileProjectReturn => {
     deleteFile,
     renameFile,
     moveFile,
+    addFile,
 
     // File content
     getFileContent,
