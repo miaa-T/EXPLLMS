@@ -26,6 +26,9 @@ app.use('/api/tests', testRouter);
 // Test runner routes
 app.use('/api/runner', runnerRouter);
 
+// Test generation routes
+app.use('/api/tests', testRouter);
+
 // Git proxy endpoints for handling GitHub operations
 app.post('/api/git/push', async (req, res) => {
   try {

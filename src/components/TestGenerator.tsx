@@ -22,71 +22,29 @@ export const TestGenerator: React.FC<TestGeneratorProps> = ({
 
     setIsGenerating(true);
     try {
-      // Create test file name
-      const isTypeScript = currentFile.endsWith('.ts') || currentFile.endsWith('.tsx');
-      const baseName = currentFile.replace(/\.[^/.]+$/, '');
-      const testFileName = isTypeScript 
-        ? `${baseName}.test.tsx`
-        : `${baseName}.test.js`;
-
-      // Create empty test file
-      const initialTestContent = isTypeScript 
-        ? `import { describe, it, expect, vi } from 'vitest';\n\n// Generated tests will appear here\n`
-        : `const { describe, it, expect, vi } = require('vitest');\n\n// Generated tests will appear here\n`;
-
-      // Create empty test file
-      await fetch('http://localhost:5001/api/files', {
+      const response = await fetch('http://localhost:5001/api/tests/generate-tests', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          filePath: testFileName,
-          content: initialTestContent
+          filePath: currentFile,
+          fileContent,
+          testingFramework: 'vitest'
         }),
       });
 
-      // Notify about file creation
-      toast.info('Test file created, generating tests...');
-      onTestGenerated?.(initialTestContent, testFileName);
-
-      // Call the test generation function
-      const promptResponse = await fetch('http://localhost:5001/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messages: [{
-            role: 'user',
-            content: `Provide unit tests for the following file ${currentFile}:\n\n${fileContent}`
-          }]
-        }),
-      });
-
-      const data = await promptResponse.json();
-      if (!promptResponse.ok) {
+      const data = await response.json();
+      if (!response.ok) {
         throw new Error(data.error || 'Failed to generate tests');
       }
 
-      if (!data.content) {
+      if (!data.testCode || !data.testFilePath) {
         throw new Error('Invalid test generation response');
       }
 
-      // Update the test file with generated content
-      await fetch('http://localhost:5001/api/files', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          filePath: testFileName,
-          content: data.content
-        }),
-      });
-
       toast.success('Tests generated successfully!');
-      onTestGenerated?.(data.content, testFileName);
+      onTestGenerated?.(data.testCode, data.testFilePath);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to generate tests';
       toast.error(errorMessage);

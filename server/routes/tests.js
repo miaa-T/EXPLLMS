@@ -1,70 +1,42 @@
 import { Router } from 'express';
-import { callAnthropic } from '../utils/anthropic.js';
-
-/**
- * Test Generation Flow:
- * 1. When you click "Generate Tests" for a file, its content is sent to the server
- * 2. The server sends the code to Anthropic AI with a prompt to analyze and create tests
- * 3. The AI generates comprehensive tests specific to your code
- * 4. The server adds proper imports and formats the test code
- * 5. The formatted test code is sent back and saved as a .test.ts/.test.js file
- */
+import path from 'path';
 
 const router = Router();
 
-async function generateTestTemplate(filePath, sourceCode) {
-  try {
-    // Prepare the prompt for test generation
-    const messages = [{
-      role: 'user',
-      content: `Please analyze this source code and generate comprehensive unit tests for it using vitest.
-The tests should:
-1. Test all public functions and methods
-2. Include edge cases and error conditions
-3. Use mocks where appropriate
-4. Follow testing best practices
-5. Include meaningful assertions
+function generateTestTemplate(fileName, sourceCode, isTypescript) {
+  const moduleName = fileName.replace(/\.\w+$/, '');
+  const imports = isTypescript
+    ? `import { describe, it, expect, vi } from 'vitest';\nimport { ${moduleName} } from './${moduleName}';\n\n`
+    : `const { describe, it, expect, vi } = require('vitest');\nconst { ${moduleName} } = require('./${moduleName}');\n\n`;
 
-Source file: ${filePath}
-Source code:
-\`\`\`
-${sourceCode}
-\`\`\`
+  return `${imports}
+describe('${moduleName}', () => {
+  it('should be defined', () => {
+    expect(${moduleName}).toBeDefined();
+  });
 
-Please respond only with the test code in the format:
-\`\`\`
-[test code here]
-\`\`\``
-    }];
+  // Basic functionality test
+  it('should work correctly', () => {
+    // Add your test implementation here
+  });
 
-    // Call Anthropic to generate tests
-    const config = {
-      apiKey: process.env.ANTHROPIC_API_KEY,
-      provider: 'anthropic'
-    };
+  // Error handling test
+  it('should handle errors appropriately', () => {
+    // Add error handling tests here
+  });
 
-    const response = await callAnthropic({ messages, config });
-    
-    // Extract test code from response
-    const testCode = response.content.match(/\`\`\`([\s\S]*?)\`\`\`/)?.[1] || response.content;
-    return testCode.trim();
-  } catch (error) {
-    console.error('Error generating tests:', error);
-    throw new Error('Failed to generate tests: ' + error.message);
-  }
+  // Edge cases test
+  it('should handle edge cases', () => {
+    // Add edge case tests here
+  });
+});`;
 }
 
 router.post('/generate-tests', async (req, res) => {
   try {
-    console.log('[Test Generator] Request received:', {
-      body: req.body,
-      headers: req.headers
-    });
-
     const { filePath, fileContent, testingFramework = 'vitest' } = req.body;
 
     if (!filePath || !fileContent) {
-      console.log('[Test Generator] Missing required parameters');
       return res.status(400).json({
         error: 'Missing required parameters',
         required: ['filePath', 'fileContent']
@@ -73,29 +45,16 @@ router.post('/generate-tests', async (req, res) => {
 
     console.log(`[Test Generator] Generating tests for ${filePath}`);
 
-    // Generate test code using AI
-    const rawTestCode = await generateTestTemplate(filePath, fileContent);
-    
-    // Get test file name
-    const baseName = filePath.replace(/\.[^/.]+$/, '');
-    const testFilePath = filePath.endsWith('.ts') || filePath.endsWith('.tsx') 
-      ? `${baseName}.test.tsx`
-      : `${baseName}.test.js`;
-
-    // Generate appropriate imports
+    // Generate test code
+    const fileName = path.basename(filePath);
     const isTypescript = filePath.endsWith('.ts') || filePath.endsWith('.tsx');
-    const moduleName = baseName.split('/').pop();
-    const imports = isTypescript
-      ? `import { describe, it, expect, vi } from 'vitest';\nimport * as ${moduleName} from './${moduleName}';\n\n`
-      : `const { describe, it, expect, vi } = require('vitest');\nconst ${moduleName} = require('./${moduleName}');\n\n`;
-
-    // Combine imports with generated test code
-    const formattedTestCode = imports + rawTestCode;
+    const testCode = generateTestTemplate(fileName, fileContent, isTypescript);
+    const testFileName = fileName.replace(/\.(\w+)$/, '.test.$1');
 
     res.json({
       success: true,
-      testCode: formattedTestCode,
-      testFilePath: testFilePath.split('/').pop(),
+      testCode,
+      testFilePath: testFileName,
       message: 'Tests generated successfully'
     });
 

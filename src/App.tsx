@@ -476,12 +476,23 @@ function App() {
                   language: testFilePath.endsWith('.tsx') ? 'typescript' : 'javascript'
                 };
 
-                // Use the hook's addFile method to create the test file
-                await addFile(newFile);
+                // Create the test file and wait for it to be fully processed
+                await handleAddFile(newFile);
                 
-                // The file should now be in the file tree
-                // Open it automatically
-                await openFile(fullPath);
+                // Ensure the file tree is refreshed
+                await setFiles(currentFiles => {
+                  const fileExists = currentFiles.some(f => f.path === fullPath);
+                  if (!fileExists) {
+                    return [...currentFiles, { ...newFile, id: fullPath }];
+                  }
+                  return currentFiles;
+                });
+
+                // Set the new file as active
+                const newFileNode = files.find(f => f.path === fullPath);
+                if (newFileNode) {
+                  setActiveFileId(newFileNode.id);
+                }
 
                 toast.success('Test file created successfully');
               } catch (error) {
