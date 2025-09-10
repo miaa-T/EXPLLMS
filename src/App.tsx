@@ -8,10 +8,13 @@ import { ChatInterface } from './components/ChatInterface';
 import { AgentPanel } from './components/AgentPanel';
 import { VersionControl } from './components/VersionControl';
 import { MultiFileEditor } from './components/MultiFileEditor';
-import { Code, MessageSquare, Users, GitBranch } from 'lucide-react';
+import { Code, MessageSquare, Users, GitBranch, TestTube } from 'lucide-react';
 import { CommitPushPanel } from './components/CommitPushPanel';
 import { useMultiFileProject } from './hooks/useMultiFileProject';
+import { ToastContainer } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import { AgentCreationDemo } from './components/AgentCreationDemo';
+import TestExecutionPanel from './components/TestExecutionPanel';
 
 // Removed GitInitPanel and AgentBranchPanel
 import { extractTaskAssignment } from './utils/anthropic';
@@ -55,6 +58,7 @@ function App() {
   const [githubToken, setGithubToken] = useState('');
   const [currentBranch, setCurrentBranch] = useState('main');
   const [showCommitModal, setShowCommitModal] = useState(false);
+  const [showTestPanel, setShowTestPanel] = useState(false);
   const [initialCodeLoaded, setInitialCodeLoaded] = useState(false);
   const [repoName, setRepoName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
@@ -357,14 +361,32 @@ function App() {
               <span>{snapshots.length} snapshots</span>
             </div>
           </div>
+          <div className="flex items-center space-x-2">
+            <button
+              className="px-3 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 border border-blue-200 text-xs flex items-center space-x-1"
+              onClick={() => setShowTestPanel(true)}
+            >
+              <TestTube size={14} />
+              <span>Run Tests</span>
+            </button>
+            <button
+              className="px-3 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 border border-blue-200 text-xs"
+              onClick={handleReconfigure}
+            >
+              Change API Provider
+            </button>
+          </div>
         </div>
-        <button
-          className="ml-4 px-3 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200 border border-blue-200 text-xs"
-          onClick={handleReconfigure}
-        >
-          Change API Provider
-        </button>
       </header>
+      
+      {/* Test Execution Panel Modal */}
+      {showTestPanel && (
+        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden">
+            <TestExecutionPanel onClose={() => setShowTestPanel(false)} />
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 flex overflow-hidden">
@@ -440,6 +462,18 @@ function App() {
           onOpenVersionControl={handleOpenVersionControl}
         />
       </div>
+      <ToastContainer
+        position="bottom-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="dark"
+      />
     </div>
   );
 }

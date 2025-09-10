@@ -13,10 +13,19 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: ['buffer', 'process'],
+    exclude: ['child_process', 'fs', 'path']
   },
   define: {
     global: 'globalThis',
     'process.env': {}
+  },
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:5001',
+        changeOrigin: true
+      }
+    }
   },
   server: {
     proxy: {

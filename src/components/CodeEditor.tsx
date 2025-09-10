@@ -1,8 +1,11 @@
 import React, { useRef, useEffect } from 'react';
 import { Editor } from '@monaco-editor/react';
 import { CodeFile, CodeEdit, AIAgent } from '../types';
-import { Play, Save, Plus, X, MessageSquare, GitBranch } from 'lucide-react';
+import { Play, Save, Plus, X, MessageSquare, GitBranch, TestTube } from 'lucide-react';
 import { EditApprovalModal } from './EditApprovalModal';
+import { TestGenerator } from './TestGenerator';
+import { toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 // Debug logging utility
 function debugLog(message: string, data?: any) {
@@ -145,6 +148,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       await onRejectEdit(edit.id);
       setSelectedEdit(null);
     } finally {
+      setIsProcessingEdit(false);
+    }
+  };
+
+  // Handle test generation
+  const handleTestGenerated = async (testCode: string, testFilePath: string) => {
+    const newTestFile: Omit<CodeFile, 'id'> = {
+      name: testFilePath.split('/').pop() || 'test.ts',
+      path: testFilePath,
+      content: testCode,
+      language: 'typescript'
+    };
+    
+    onAddFile(newTestFile);
+    toast.success('Test file created successfully!');
       setIsProcessingEdit(false);
     }
   };
@@ -540,6 +558,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             className="w-full h-40 bg-white rounded"
             sandbox="allow-scripts allow-same-origin"
             style={{ border: 'none' }}
+          />
+        </div>
+
+        {/* Test Generator Panel */}
+        <div className="border-t border-gray-700">
+          <TestGenerator
+            currentFile={activeFile?.path}
+            fileContent={activeFile?.content}
+            onTestGenerated={handleTestGenerated}
           />
         </div>
       </div>

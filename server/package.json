@@ -8,11 +8,14 @@
     "nodemon": "^2.0.22"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.61.0",
     "browserfs": "^1.4.3",
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
+    "isomorphic-git": "^1.33.1",
     "node-fetch": "^2.7.0",
+    "react-toastify": "^11.0.5",
     "vite-react-typescript-starter": "file:.."
   }
 }

@@ -4,16 +4,30 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import filesRouter from './routes/files.js';
+import testRouter from './routes/tests.js';
+import runnerRouter from './routes/runner.js';
 
 dotenv.config();
 
 const app = express();
-app.use(cors());
+app.use(cors({
+  origin: ['http://localhost:5173', 'http://localhost:5174'], // Support both default and fallback ports
+  credentials: true
+}));
 app.use(express.json());
 const PORT = process.env.PORT || 5001;
 
 // File management routes
 app.use('/api', filesRouter);
+
+// Test generation routes
+app.use('/api/tests', testRouter);
+
+// Test runner routes
+app.use('/api/runner', runnerRouter);
+
+// Test generation routes
+app.use('/api/tests', testRouter);
 
 // Git proxy endpoints for handling GitHub operations
 app.post('/api/git/push', async (req, res) => {
