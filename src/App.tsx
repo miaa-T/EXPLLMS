@@ -173,24 +173,9 @@ function App() {
           status: 'pending',
         });
 
-        if (needsFileCreation && taskAnalysis.suggestedFileName) {
-          addMessage({
-            agentId: 'orchestrator',
-            content: `I've created two tasks: 1) Create file "${taskAnalysis.suggestedFileName}" (Architect) and 2) Implementation (${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}). Run the file creation task first, then the implementation task.`,
-            type: 'task-assignment',
-          });
-        } else {
-          addMessage({
-            agentId: 'orchestrator',
-            content: `Task created and assigned to ${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}. Click the play button next to the task to start implementation.`,
-            type: 'task-assignment',
-          });
-        }
-      } else {
-        // If no specific task was identified, provide helpful guidance
         addMessage({
           agentId: 'orchestrator',
-          content: 'I can help you create tasks for the development team. Try requests like "create a login form", "add error handling", "improve the UI", or "generate tests for this file".',
+          content: `Task created and assigned to ${taskAnalysis.assignedTo}: ${taskAnalysis.title}`,
           type: 'message',
         });
       }
@@ -221,7 +206,8 @@ function App() {
   debugLog('Rendering main app interface', { 
     filesCount: files.length, 
     activeFileId, 
-    activeFileName: activeFile?.name 
+    activeFileName: activeFile?.name,
+    timestamp: Date.now()
   });
 
   if (!llmConfig) {

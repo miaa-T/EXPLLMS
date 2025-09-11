@@ -163,8 +163,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     
     onAddFile(newTestFile);
     toast.success('Test file created successfully!');
-      setIsProcessingEdit(false);
-    }
   };
 
   // Handle edit comment

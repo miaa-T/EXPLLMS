@@ -114,7 +114,15 @@ export function useCollaboration() {
     if (autoStart && !runningTasks.has(newTask.id)) {
       debugLog('Auto-starting task:', newTask.id);
       setTimeout(() => {
-        simulateAIContribution(task.assignedTo, task.title, newTask.id);
+        // Pass task metadata as explicit context for test generation tasks
+        if (task.metadata?.isTestGeneration) {
+          simulateAIContribution(task.assignedTo, task.description, newTask.id, {
+            sourceFilePath: task.metadata.sourceFilePath,
+            sourceContent: task.metadata.sourceContent
+          });
+        } else {
+          simulateAIContribution(task.assignedTo, task.title, newTask.id);
+        }
       }, 500);
     }
   }, [tasks, runningTasks]);
@@ -139,6 +147,9 @@ export function useCollaboration() {
     taskId?: string,
     explicitContext?: { sourceFilePath?: string; sourceContent?: string }
   ) => {
+    debugLog('=== SIMULATE AI CONTRIBUTION START ===');
+    debugLog('Input parameters:', { agentId, taskDescription, taskId, hasExplicitContext: !!explicitContext });
+    
     if (isCollaborating) {
       debugLog('Already collaborating, skipping new contribution');
       return;
@@ -150,14 +161,24 @@ export function useCollaboration() {
       return;
     }
 
-    debugLog('Starting AI contribution:', { agentId, taskDescription, taskId, hasExplicitContext: !!explicitContext });
-
     // FIXED: Check if this is a file creation task - handle instantly without AI
     const task = taskId ? tasks.find(t => t.id === taskId) : null;
+    debugLog('Found task:', task ? { id: task.id, title: task.title, metadata: task.metadata } : 'No task found');
+    
     if (task && isFileCreationTask(task)) {
+      debugLog('=== FILE CREATION TASK DETECTED ===');
+      debugLog('Handling file creation task without AI:', task.title);
       await handleFileCreationTask(task);
       return;
     }
+    
+    debugLog('=== NOT A FILE CREATION TASK - PROCEEDING WITH AI ===');
+    debugLog('Task check result:', { 
+      hasTask: !!task, 
+      isFileCreation: task ? isFileCreationTask(task) : false,
+      taskTitle: task?.title,
+      taskMetadata: task?.metadata 
+    });
 
     setIsCollaborating(true);
 
@@ -554,18 +575,46 @@ Respond with the enhanced code in a code block, followed by your explanation:`;
 
   // FIXED: Check if task is a file creation task (no AI needed)
   const isFileCreationTask = useCallback((task: Task): boolean => {
-    const creationKeywords = [
-      'create file for:', 'create the file', 'add file', 'new file',
-      'create component file', 'create module file', 'create class file',
-      'create file with', 'file creation'
+    debugLog('Checking if task is file creation:', {
+      taskId: task.id,
+      title: task.title,
+      description: task.description,
+      metadata: task.metadata,
+      hasIsFileCreationFlag: task.metadata?.isFileCreation === true
+    });
+    
+    // Check task metadata first - most reliable indicator
+    if (task.metadata?.isFileCreation === true) {
+      debugLog('Task identified as file creation via metadata flag');
+      return true;
+    }
+    
+    // Check title for file creation patterns - must be very specific
+    const fileCreationPatterns = [
+      /^create file:/i,
+      /^create the file/i,
+      /^add file/i,
+      /^new file/i,
+      /file creation/i,
+      /create.*\.js$/i,
+      /create.*\.jsx$/i,
+      /create.*\.ts$/i,
+      /create.*\.tsx$/i,
+      /create.*\.css$/i,
+      /create.*\.html$/i
     ];
     
     const lowerTitle = task.title.toLowerCase();
-    const lowerDesc = task.description.toLowerCase();
     
-    return creationKeywords.some(keyword => 
-      lowerTitle.includes(keyword) || lowerDesc.includes(keyword)
-    );
+    const isFileCreation = fileCreationPatterns.some(pattern => pattern.test(lowerTitle));
+    
+    debugLog('File creation pattern check result:', {
+      title: task.title,
+      isFileCreation,
+      matchedPatterns: fileCreationPatterns.filter(pattern => pattern.test(lowerTitle))
+    });
+    
+    return isFileCreation;
   }, []);
 
   // FIXED: Handle file creation task instantly (no AI)

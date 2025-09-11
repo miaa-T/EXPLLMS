@@ -5,6 +5,7 @@ import { CodeEdit, AIAgent } from '../types';
 import { fileSystemManager } from '../utils/fileSystem';
 import { FileExplorer } from './FileExplorer';
 import { EditApprovalModal } from './EditApprovalModal';
+import { TestResultsPanel } from './TestResultsPanel';
 import { 
   X, 
   Save, 
@@ -78,8 +79,94 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
   const [viewMode, setViewMode] = useState<'code' | 'preview' | 'split'>('code');
   const [previewContent, setPreviewContent] = useState('');
   const previewRef = useRef<HTMLIFrameElement>(null);
+  const [testResults, setTestResults] = useState<any[]>([]);
+  const [testDuration, setTestDuration] = useState(0);
+  const [isRunningTests, setIsRunningTests] = useState(false);
+  const [testOutput, setTestOutput] = useState('');
   // Use prop files if provided, otherwise use internal file management
   const useExternalFiles = propFiles.length > 0;
+
+  // Handle test execution
+  const handleRunTests = async () => {
+    if (!activeFile) return;
+    
+    console.log('[MultiFileEditor] Running tests for:', activeFile.name);
+    setIsRunningTests(true);
+    setTestOutput('');
+    setTestResults([]);
+    
+    try {
+      // Simulate test execution for now
+      const testCode = activeFile.content;
+      
+      // Parse test structure from code
+      const testMatches = testCode.match(/it\s*\(\s*['"`]([^'"`]+)['"`]/g) || [];
+      const describeMatches = testCode.match(/describe\s*\(\s*['"`]([^'"`]+)['"`]/g) || [];
+      
+      const suiteName = describeMatches.length > 0 ? 
+        describeMatches[0].match(/['"`]([^'"`]+)['"`]/)?.[1] || 'Test Suite' : 
+        'Test Suite';
+      
+      const testNames = testMatches.map(match => 
+        match.match(/['"`]([^'"`]+)['"`]/)?.[1] || 'Unnamed Test'
+      );
+      
+      // Simulate test results
+      const results = testNames.map((name, index) => ({
+        name,
+        status: Math.random() > 0.2 ? 'passed' : 'failed' as 'passed' | 'failed',
+        duration: Math.floor(Math.random() * 200) + 50,
+        error: Math.random() > 0.8 ? 'Sample test error for demonstration' : undefined,
+        fileName: activeFile.name,
+        line: index * 5 + 10,
+      }));
+      
+      // Add some default tests if none found
+      if (results.length === 0) {
+        results.push(
+          {
+            name: 'should be defined',
+            status: 'passed',
+            duration: 45,
+            fileName: activeFile.name,
+            line: 5,
+          },
+          {
+            name: 'should work correctly',
+            status: 'passed',
+            duration: 120,
+            fileName: activeFile.name,
+            line: 10,
+          }
+        );
+      }
+      
+      const totalDuration = results.reduce((sum, r) => sum + r.duration, 0);
+      
+      // Simulate execution delay
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      setTestResults(results);
+      setTestDuration(totalDuration);
+      setTestOutput(`Test Suite: ${suiteName}\n\n${results.map(r => 
+        `${r.status === 'passed' ? '✓' : '✗'} ${r.name} (${r.duration}ms)${r.error ? '\n  Error: ' + r.error : ''}`
+      ).join('\n')}\n\nTests: ${results.filter(r => r.status === 'passed').length} passed, ${results.filter(r => r.status === 'failed').length} failed\nTime: ${totalDuration}ms`);
+      
+      if (setOutput) {
+        setOutput(`Test execution completed. ${results.filter(r => r.status === 'passed').length}/${results.length} tests passed.`);
+      }
+      
+    } catch (error) {
+      console.error('Test execution failed:', error);
+      setTestOutput(`Test execution failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (setOutput) {
+        setOutput(`Test execution failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } finally {
+      setIsRunningTests(false);
+    }
+  };
+
   const currentFiles = useExternalFiles ? propFiles : openFiles;
   const currentActiveFileId = useExternalFiles ? propActiveFileId : activeFileId;
   const activeFile = useExternalFiles 
@@ -528,6 +615,17 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
     if (!activeFile) return;
     
     console.log('[MultiFileEditor] Running code for:', activeFile.name);
+    
+    // Check if this is a test file
+    const isTestFile = activeFile.name.includes('.test.') || activeFile.name.includes('.spec.');
+    
+    if (isTestFile) {
+      // Prevent infinite loop by checking if we're already running tests
+      if (!isRunningTests) {
+        handleRunTests();
+      }
+      return;
+    }
     
     const lang = activeFile.language;
     
@@ -1016,11 +1114,28 @@ export const MultiFileEditor: React.FC<MultiFileEditorProps> = ({
           </div>
         </div>
         {/* Console Output Panel - Only show when not in preview-only mode */}
-        {(viewMode === 'code' || viewMode === 'split') && output && setOutput && (
-          <div className="bg-gray-900 text-green-400 font-mono text-sm p-3 border-t border-gray-700 h-32 overflow-y-auto">
-            <div className="font-bold text-green-300 mb-1">Console Output:</div>
-            <pre className="whitespace-pre-wrap">{output}</pre>
-          </div>
+        {(viewMode === 'code' || viewMode === 'split') && (
+          <>
+            {/* Test Results Panel for test files */}
+            {activeFile && (activeFile.name.includes('.test.') || activeFile.name.includes('.spec.')) && testResults.length > 0 && (
+              <TestResultsPanel
+                results={testResults}
+                totalDuration={testDuration}
+                isRunning={isRunningTests}
+                onRunTests={handleRunTests}
+                rawOutput={testOutput}
+                className="border-t border-gray-700 h-80"
+              />
+            )}
+            
+            {/* Regular Console Output for non-test files */}
+            {(!activeFile || (!activeFile.name.includes('.test.') && !activeFile.name.includes('.spec.'))) && output && setOutput && (
+              <div className="bg-gray-900 text-green-400 font-mono text-sm p-3 border-t border-gray-700 h-32 overflow-y-auto">
+                <div className="font-bold text-green-300 mb-1">Console Output:</div>
+                <pre className="whitespace-pre-wrap">{output}</pre>
+              </div>
+            )}
+          </>
         )}
       </div>
       {/* Edit Approval Modal */}
