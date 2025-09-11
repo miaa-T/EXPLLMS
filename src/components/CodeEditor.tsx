@@ -253,6 +253,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         let isReact = /export\s+default\s+function|export\s+default\s+class|export\s+default\s+\w+|export\s*{\s*\w+\s+as\s+default\s*}/.test(code) && 
                      (/[<(]\s*\w+\s*[/>]/.test(code) || /from ['"]react['"]/.test(code) || /React\./.test(code) || /jsx|tsx/.test(lang));
         let isDOM = /document\.|window\.|createElement|appendChild|querySelector|innerHTML/.test(code);
+        
+        // Enhanced React detection for automatically created files
+        const hasReactImport = /import.*from\s+['"]react['"]/.test(code);
+        const hasJSXElements = /<\w+/.test(code);
+        const hasReactHooks = /useState|useEffect|useCallback|useMemo/.test(code);
+        const hasReactNative = /from\s+['"]react-native['"]/.test(code);
+        
+        // If it has React imports or JSX, treat as React component
+        if (hasReactImport || hasJSXElements || hasReactHooks || isReact) {
+          isReact = true;
+        }
+        
         // If React code, transpile and render
         if (isReact) {
           setOutput('Transpiling and rendering React component...');
@@ -267,71 +279,132 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             return;
           }
           
-          if (!ReactDOMServer) {
-            setOutput('ReactDOMServer not loaded. Trying alternative approach...');
-            setOutput('ReactDOMServer not available. Please refresh the page and try again.');
-            return;
-          }
+          // Clean up the code for browser execution
+          let cleanedCode = code;
           
-          if (typeof ReactDOMServer.renderToString !== 'function') {
-            setOutput('ReactDOMServer.renderToString is not a function. Please refresh the page.');
-            return;
-          }
+          // Handle imports - convert to global access
+          cleanedCode = cleanedCode
+            // React imports
+            .replace(/import\s+React\s+from\s+['"]react['"];?\s*/g, '// React available globally\n')
+            .replace(/import\s+\*\s+as\s+React\s+from\s+['"]react['"];?\s*/g, '// React available globally\n')
+            .replace(/import\s+\{\s*([^}]+)\s*\}\s+from\s+['"]react['"];?\s*/g, (match, imports) => {
+              const hooks = imports.split(',').map(h => h.trim());
+              return hooks.map(hook => `const ${hook} = React.${hook};`).join('\n') + '\n';
+            })
+            // React Native imports - convert to web components
+            .replace(/import\s+\{[^}]*\}\s+from\s+['"]react-native['"];?\s*/g, (match) => {
+              let replacements = [];
+              
+              if (match.includes('StyleSheet')) {
+                replacements.push('const StyleSheet = { create: (styles) => styles };');
+              }
+              if (match.includes('View')) {
+                replacements.push('const View = ({ style, children, ...props }) => React.createElement("div", { style: { ...style, display: "flex", flexDirection: style?.flexDirection || "column" }, ...props }, children);');
+              }
+              if (match.includes('Text')) {
+                replacements.push('const Text = ({ style, children, ...props }) => React.createElement("span", { style, ...props }, children);');
+              }
+              if (match.includes('TextInput')) {
+                replacements.push('const TextInput = ({ style, placeholder, value, onChangeText, onSubmitEditing, ...props }) => React.createElement("input", { style: { ...style, padding: "8px", border: "1px solid #ccc", borderRadius: "4px" }, placeholder, value, onChange: (e) => onChangeText && onChangeText(e.target.value), onKeyPress: (e) => e.key === "Enter" && onSubmitEditing && onSubmitEditing(), ...props });');
+              }
+              if (match.includes('TouchableOpacity')) {
+                replacements.push('const TouchableOpacity = ({ style, onPress, children, ...props }) => React.createElement("button", { style: { ...style, background: "transparent", border: "none", cursor: "pointer" }, onClick: onPress, ...props }, children);');
+              }
+              if (match.includes('FlatList')) {
+                replacements.push('const FlatList = ({ data, renderItem, keyExtractor, style, ...props }) => React.createElement("div", { style: { ...style, display: "flex", flexDirection: "column" }, ...props }, data && data.map((item, index) => React.createElement("div", { key: keyExtractor ? keyExtractor(item) : index }, renderItem({ item, index }))));');
+              }
+              
+              return replacements.join('\n') + '\n';
+            })
+            // Remove other imports
+            .replace(/import\s+.*?from\s+['"][^'"]*['"];?\s*/g, '// Import removed for preview\n')
+            // Remove TypeScript syntax
+            .replace(/:\s*React\.FC<[^>]*>/g, '')
+            .replace(/:\s*FC<[^>]*>/g, '')
+            .replace(/useState<[^>]*>/g, 'useState')
+            .replace(/interface\s+\w+\s*{[^}]*}/g, '// Interface removed')
+            .replace(/type\s+\w+\s*=[^;]+;/g, '// Type removed')
+            // Handle exports
+            .replace(/export\s+default\s+(\w+)/g, 'window.$1 = $1; window.DefaultComponent = $1;')
+            .replace(/export\s+const\s+(\w+)/g, 'const $1'); // Keep const, will add to window later
           
-          // Transpile JSX/TSX to JS
-          let transpiled: string = '';
           try {
-            transpiled = Babel.transform(code, {
-              presets: ['react', 'typescript'],
+            // Add window assignments for const declarations
+            const constMatches = cleanedCode.match(/const\s+(\w+)\s*=/g);
+            if (constMatches) {
+              constMatches.forEach(match => {
+                const varName = match.match(/const\s+(\w+)/)![1];
+                cleanedCode += `\nwindow.${varName} = ${varName};`;
+              });
+            }
+            
+            console.log('Code before Babel transform:', cleanedCode);
+            
+            // Transpile with Babel
+            const transpiled = Babel.transform(cleanedCode, {
+              presets: [
+                ['env', { targets: { browsers: ['last 2 versions'] } }],
+                ['react', { runtime: 'classic' }]
+              ],
               filename: activeFile.name,
             }).code;
-          } catch (e: any) {
-            setOutput('Babel transpile error: ' + (e && e.message ? e.message : String(e)));
-            return;
-          }
-          
-          // eslint-disable-next-line no-new-func
-          let exports: any = {};
-          let module: any = { exports };
-          let require = (name: string) => {
-            if (name === 'react') return React;
-            if (name === 'react-dom/server') return ReactDOMServer;
-            throw new Error('Unsupported import: ' + name);
-          };
-          
-          try {
-            // eslint-disable-next-line no-new-func
-            const fn = new Function('exports', 'module', 'require', 'React', 'ReactDOMServer', transpiled);
-            fn(exports, module, require, React, ReactDOMServer);
             
-            // Get the component from exports
-            let Comp = module.exports;
-            if (Comp && typeof Comp === 'object' && Comp.default) {
-              Comp = Comp.default;
+            console.log('Transpiled code:', transpiled);
+            
+            // Execute the transpiled code
+            const executeCode = new Function('React', 'ReactDOM', transpiled);
+            executeCode(React, (window as any).ReactDOM);
+            
+            // Try to render the component
+            const componentNames = ['TodoScreen', 'TodoList', 'App', 'Component', 'Main', 'DefaultComponent'];
+            let ComponentToRender = null;
+            
+            for (const name of componentNames) {
+              if (typeof (window as any)[name] === 'function') {
+                ComponentToRender = (window as any)[name];
+                console.log('Found component:', name);
+                break;
+              }
             }
             
-            // Validate that we have a valid React component
-            if (typeof Comp === 'function') {
-              // Try to create and render the component
-              const element = React.createElement(Comp);
-              const rendered = ReactDOMServer.renderToString(element);
-              setOutput(rendered);
-            } else if (React.isValidElement(Comp)) {
-              // If it's already a React element
-              const rendered = ReactDOMServer.renderToString(Comp);
-              setOutput(rendered);
+            if (ComponentToRender && previewRef.current) {
+              const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+    .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script>
+    ${transpiled}
+    
+    // Render the component
+    const container = document.getElementById('root');
+    if (container && window.${componentNames.find(name => typeof (window as any)[name] === 'function')}) {
+      const element = React.createElement(window.${componentNames.find(name => typeof (window as any)[name] === 'function')});
+      ReactDOM.render(element, container);
+    }
+  </script>
+</body>
+</html>`;
+              previewRef.current.srcdoc = htmlContent;
+              setOutput(`React component rendered: ${ComponentToRender.name || 'Component'}`);
             } else {
-              setOutput('This appears to be regular JavaScript, not a React component. Running as vanilla JS instead...');
-              // Fall through to regular JS execution
-              isReact = false;
+              setOutput('Component transpiled but could not find renderable component. Check console for details.');
             }
-          } catch (err: any) {
-            setOutput('React render error: ' + (err && err.message ? err.message : String(err)));
+            
+          } catch (e: any) {
+            console.error('Transpilation error:', e);
+            setOutput('Transpilation error: ' + (e && e.message ? e.message : String(e)));
+            if (previewRef.current) previewRef.current.srcdoc = '';
             return;
           }
-          
-          // Clear preview for React if successful
-          if (previewRef.current && !output.includes('error')) previewRef.current.srcdoc = '';
           return;
         }
         
