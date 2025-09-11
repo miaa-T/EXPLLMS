@@ -136,7 +136,8 @@ export function useCollaboration() {
   const simulateAIContribution = useCallback(async (
     agentId: string, 
     taskDescription: string, 
-    taskId?: string
+    taskId?: string,
+    explicitContext?: { sourceFilePath?: string; sourceContent?: string }
   ) => {
     if (isCollaborating) {
       debugLog('Already collaborating, skipping new contribution');
@@ -149,7 +150,15 @@ export function useCollaboration() {
       return;
     }
 
-    debugLog('Starting AI contribution:', { agentId, taskDescription, taskId });
+    debugLog('Starting AI contribution:', { agentId, taskDescription, taskId, hasExplicitContext: !!explicitContext });
+
+    // FIXED: Check if this is a file creation task - handle instantly without AI
+    const task = taskId ? tasks.find(t => t.id === taskId) : null;
+    if (task && isFileCreationTask(task)) {
+      await handleFileCreationTask(task);
+      return;
+    }
+
     setIsCollaborating(true);
 
     if (taskId) {
@@ -165,9 +174,19 @@ export function useCollaboration() {
         throw new Error(`Agent ${agentId} not found`);
       }
 
+      // Get task context if available
+      const task = taskId ? tasks.find(t => t.id === taskId) : null;
+      const taskMetadata = task?.metadata;
+
       // Special handling for test generation tasks
-      if (agent.role === 'tester' && taskDescription.toLowerCase().includes('test')) {
-        await handleTestGeneration(agentId, taskDescription, taskId);
+      if (agent.role === 'tester' && (taskDescription.toLowerCase().includes('test') || taskMetadata?.isTestGeneration)) {
+        await handleTestGeneration(
+          agentId, 
+          taskDescription, 
+          taskId,
+          explicitContext?.sourceFilePath || taskMetadata?.sourceFilePath,
+          explicitContext?.sourceContent || taskMetadata?.sourceContent
+        );
         return;
       }
 
@@ -198,18 +217,85 @@ export function useCollaboration() {
         });
       }
     }
-  }, [isCollaborating, agents, runningTasks, activeFile, files]);
+  }, [isCollaborating, agents, runningTasks, activeFile, files, tasks]);
 
   // FIXED: Test generation workflow
   const handleTestGeneration = useCallback(async (
     agentId: string,
     taskDescription: string,
-    taskId?: string
+    taskId?: string,
+    sourceFilePath?: string,
+    sourceContent?: string
   ) => {
-    debugLog('Handling test generation:', { agentId, taskDescription, taskId });
+    debugLog('Handling test generation:', { 
+      agentId, 
+      taskDescription, 
+      taskId, 
+      hasSourceFilePath: !!sourceFilePath,
+      hasSourceContent: !!sourceContent,
+      activeFileId,
+      filesCount: files.length
+    });
 
-    if (!activeFile) {
-      throw new Error('No active file to generate tests for');
+    // Get task metadata if available
+    const task = taskId ? tasks.find(t => t.id === taskId) : null;
+    const taskMetadata = task?.metadata;
+    
+    // FIXED: Use task metadata first, then provided context, then fall back to active file
+    let targetFile = null;
+    let targetContent = '';
+    
+    if (sourceFilePath && sourceContent) {
+      // Use provided context from function parameters (highest priority)
+      targetFile = files.find(f => f.path === sourceFilePath) || {
+        id: sourceFilePath,
+        name: sourceFilePath.split('/').pop() || 'unknown',
+        path: sourceFilePath,
+        content: sourceContent,
+        language: 'javascript'
+      };
+      targetContent = sourceContent;
+      debugLog('Using provided context for test generation:', { sourceFilePath, contentLength: sourceContent.length });
+    } else if (taskMetadata?.sourceFilePath && taskMetadata?.sourceContent) {
+      // Use context from task metadata (preferred)
+      const sourceFilePath = taskMetadata.sourceFilePath;
+      const sourceContent = taskMetadata.sourceContent;
+      targetFile = files.find(f => f.path === sourceFilePath) || {
+        id: sourceFilePath,
+        name: sourceFilePath.split('/').pop() || 'unknown',
+        path: sourceFilePath,
+        content: sourceContent,
+        language: 'javascript'
+      };
+      targetContent = sourceContent;
+      debugLog('Using task metadata context for test generation:', { sourceFilePath, contentLength: sourceContent.length });
+    } else if (activeFile) {
+      // Fall back to active file
+      targetFile = activeFile;
+      targetContent = activeFile.content;
+      debugLog('Using active file for test generation:', { activeFile: activeFile.name });
+    } else {
+      // Last resort: try to find any open file
+      const anyFile = files.find(f => f.content && f.content.trim().length > 0);
+      if (anyFile) {
+        targetFile = anyFile;
+        targetContent = anyFile.content;
+        debugLog('Using fallback file for test generation:', { fileName: anyFile.name });
+      }
+    }
+    
+    if (!targetFile || !targetContent) {
+      const errorMsg = `No source file or content available for test generation. Debug info: taskMetadata=${!!taskMetadata}, sourceFilePath=${!!sourceFilePath}, sourceContent=${!!sourceContent}, activeFile=${!!activeFile}, activeFileId=${activeFileId}, filesCount=${files.length}`;
+      debugLog('Test generation failed - missing context:', {
+        hasTaskMetadata: !!taskMetadata,
+        hasSourceFilePath: !!sourceFilePath,
+        hasSourceContent: !!sourceContent,
+        hasActiveFile: !!activeFile,
+        activeFileId,
+        filesCount: files.length,
+        filesList: files.map(f => ({ id: f.id, name: f.name, hasContent: !!f.content }))
+      });
+      throw new Error(errorMsg);
     }
 
     const agent = agents.find(a => a.id === agentId);
@@ -220,7 +306,7 @@ export function useCollaboration() {
     // Add message about test generation
     addMessage({
       agentId,
-      content: `Analyzing ${activeFile.name} and generating comprehensive unit tests...`,
+      content: `Analyzing ${targetFile.name} and generating comprehensive unit tests...`,
       type: 'code-suggestion',
     });
 
@@ -232,10 +318,10 @@ export function useCollaboration() {
 
     const testPrompt = `You are a testing expert. Generate comprehensive unit tests for the following code using vitest framework.
 
-File: ${activeFile.name}
+File: ${targetFile.name}
 Code:
-\`\`\`${activeFile.language}
-${activeFile.content}
+\`\`\`${targetFile.language}
+${targetContent}
 \`\`\`
 
 Requirements:
@@ -267,9 +353,9 @@ Respond with ONLY the complete test code that can be directly saved to a file:`;
 
     // Add proper imports if missing
     if (!testCode.includes('import') && !testCode.includes('require')) {
-      const sourceFileName = activeFile.name;
+      const sourceFileName = targetFile.name;
       const moduleImportPath = `./${sourceFileName.replace(/\.(ts|tsx|js|jsx)$/, '')}`;
-      const importStatement = activeFile.language === 'typescript' || activeFile.language === 'tsx'
+      const importStatement = targetFile.language === 'typescript' || targetFile.language === 'tsx'
         ? `import { describe, it, expect } from 'vitest';\nimport * as testModule from '${moduleImportPath}';\n\n`
         : `const { describe, it, expect } = require('vitest');\nconst testModule = require('${moduleImportPath}');\n\n`;
       
@@ -277,9 +363,11 @@ Respond with ONLY the complete test code that can be directly saved to a file:`;
     }
 
     // Find the test file that was created and update it with generated content
-    const sourceFileName = activeFile.name;
+    const sourceFileName = targetFile.name;
     const testFileName = sourceFileName.replace(/\.(js|jsx|ts|tsx)$/, '.test.$1');
-    const testFilePath = activeFile.path.replace(sourceFileName, testFileName);
+    const testFilePath = taskMetadata?.targetFileName ? 
+      targetFile.path.replace(sourceFileName, taskMetadata.targetFileName) :
+      targetFile.path.replace(sourceFileName, testFileName);
     
     // Find the test file in our files array
     const testFile = files.find(f => f.path === testFilePath);
@@ -291,10 +379,10 @@ Respond with ONLY the complete test code that can be directly saved to a file:`;
       debugLog('Test file not found, creating new one');
       // Create the test file if it doesn't exist
       await addFile({
-        name: testFileName,
+        name: taskMetadata?.targetFileName || testFileName,
         path: testFilePath,
         content: testCode,
-        language: activeFile.language
+        language: targetFile.language
       });
       setActiveFileId(testFilePath);
     }
@@ -313,7 +401,7 @@ Respond with ONLY the complete test code that can be directly saved to a file:`;
     });
 
     debugLog('Test generation completed successfully');
-  }, [activeFile, agents, addFile, updateFileContent, addMessage]);
+  }, [files, activeFile, agents, addFile, updateFileContent, addMessage, setActiveFileId]);
 
   // FIXED: Code enhancement workflow
   const handleCodeEnhancement = useCallback(async (
@@ -361,7 +449,7 @@ Current code:
 ${activeFile.content}
 \`\`\`
 
-Provide the enhanced code and explain your improvements:`;
+Respond with the enhanced code in a code block, followed by your explanation:`;
 
     const config = {
       apiKey: localStorage.getItem('llmApiKey') || '',
@@ -378,26 +466,50 @@ Provide the enhanced code and explain your improvements:`;
 
     if (response.responses && response.responses.length > 0) {
       const content = response.responses[0].content;
+      debugLog('AI response content:', content);
       
       // Extract code from response
-      const codeMatch = content.match(/```(?:javascript|typescript|jsx|tsx)?\n([\s\S]*?)\n```/);
+      const codeMatch = content.match(/```(?:javascript|typescript|jsx|tsx|js|ts)?\s*\n([\s\S]*?)\n```/);
       if (codeMatch) {
         enhancedCode = codeMatch[1];
+        debugLog('Extracted code from AI response:', { codeLength: enhancedCode.length });
         
         // Clean up any malformed comments
         enhancedCode = enhancedCode.replace(/'''/g, '//');
         
         // Extract reason from the response
-        const reasonMatch = content.match(/(?:Reason|Enhancement|Improvement):\s*([^\n]+)/i);
+        const reasonMatch = content.match(/(?:Reason|Enhancement|Improvement|Explanation):\s*([^\n]+)/i);
         if (reasonMatch) {
           reason = reasonMatch[1];
         } else {
-          reason = `${agent.name}: Enhanced code for better ${agent.role} practices`;
+          // Look for explanation after code block
+          const afterCodeMatch = content.split('```').pop();
+          if (afterCodeMatch && afterCodeMatch.trim()) {
+            reason = afterCodeMatch.trim().substring(0, 100) + '...';
+          } else {
+            reason = `${agent.name}: Enhanced code for better ${agent.role} practices`;
+          }
+        }
+      } else {
+        // Try to extract code without code blocks
+        const lines = content.split('\n');
+        const codeLines = lines.filter(line => 
+          line.trim() && 
+          !line.toLowerCase().includes('here') &&
+          !line.toLowerCase().includes('enhanced') &&
+          (line.includes('function') || line.includes('const') || line.includes('class') || line.includes('import') || line.includes('export'))
+        );
+        
+        if (codeLines.length > 0) {
+          enhancedCode = codeLines.join('\n');
+          reason = `${agent.name}: Code enhancement based on ${agent.role} expertise`;
+          debugLog('Extracted code without code blocks:', { codeLength: enhancedCode.length });
         }
       }
     }
 
     if (!enhancedCode) {
+      debugLog('No enhanced code found in response:', response);
       throw new Error('No enhanced code generated');
     }
 
@@ -439,6 +551,184 @@ Provide the enhanced code and explain your improvements:`;
 
     debugLog('Code enhancement completed, edit proposed');
   }, [activeFile, agents, addMessage]);
+
+  // FIXED: Check if task is a file creation task (no AI needed)
+  const isFileCreationTask = useCallback((task: Task): boolean => {
+    const creationKeywords = [
+      'create file for:', 'create the file', 'add file', 'new file',
+      'create component file', 'create module file', 'create class file',
+      'create file with', 'file creation'
+    ];
+    
+    const lowerTitle = task.title.toLowerCase();
+    const lowerDesc = task.description.toLowerCase();
+    
+    return creationKeywords.some(keyword => 
+      lowerTitle.includes(keyword) || lowerDesc.includes(keyword)
+    );
+  }, []);
+
+  // FIXED: Handle file creation task instantly (no AI)
+  const handleFileCreationTask = useCallback(async (task: Task) => {
+    debugLog('Handling file creation task instantly:', task.title);
+    
+    try {
+      // FIXED: Use suggested filename from metadata if available
+      let fileName = task.metadata?.suggestedFileName || extractFileNameFromTask(task);
+      let fileExtension = determineFileExtension(task);
+      
+      // Ensure file has proper extension
+      if (!fileName.includes('.')) {
+        const joined = meaningfulWords.join('');
+        return joined.charAt(0).toLowerCase() + joined.slice(1);
+      }
+      
+      debugLog('Creating file with name:', fileName);
+      
+      // Create empty file with basic template
+      const language = fileName.endsWith('.jsx') || fileName.endsWith('.tsx') ? 'javascript' : 
+                     fileName.endsWith('.ts') ? 'typescript' :
+                     fileName.endsWith('.css') ? 'css' : 'javascript';
+      
+      const template = getFileTemplate(fileName, language);
+      
+      await addFile({
+        name: fileName,
+        path: `/repo/${fileName}`,
+        content: template,
+        language
+      });
+      
+      // Set as active file
+      setActiveFileId(`/repo/${fileName}`);
+      
+      // Mark task as completed
+      setTasks(prev => prev.map(t => 
+        t.id === task.id ? { ...t, status: 'completed' } : t
+      ));
+      
+      addMessage({
+        agentId: 'architect',
+        content: `✅ File created: ${fileName}. The file is now ready for code implementation by the assigned agent.`,
+        type: 'message',
+      });
+      
+      debugLog('File creation task completed:', fileName);
+      
+    } catch (error) {
+      debugLog('File creation task failed:', error);
+      setTasks(prev => prev.map(t => 
+        t.id === task.id ? { ...t, status: 'blocked' } : t
+      ));
+      
+      addMessage({
+        agentId: 'architect',
+        content: `❌ Failed to create file: ${error instanceof Error ? error.message : String(error)}`,
+        type: 'message',
+      });
+    }
+  }, [addFile, setActiveFileId, addMessage]);
+
+  // FIXED: Extract meaningful file name from task description
+  const extractFileNameFromTask = useCallback((task: Task): string => {
+    const description = task.description.toLowerCase();
+    const title = task.title.toLowerCase();
+    const combined = `${title} ${description}`;
+    
+    // Look for specific file name patterns
+    const fileNamePatterns = [
+      /(?:file|component|module|class)\s+(?:called\s+|named\s+)?["']?([a-zA-Z0-9._-]+)["']?/i,
+      /create\s+(?:a\s+)?([a-zA-Z0-9._-]+)\s+(?:file|component|module|class)/i,
+      /(?:for\s+)?([a-zA-Z0-9._-]+)\s+(?:screen|page|component|module)/i
+    ];
+    
+    for (const pattern of fileNamePatterns) {
+      const match = combined.match(pattern);
+      if (match && match[1]) {
+        return match[1].replace(/\s+/g, '');
+      }
+    }
+    
+    // Extract meaningful words and create filename
+    const meaningfulWords = combined
+      .replace(/create|file|for|the|a|an|with|this|that/g, '')
+      .replace(/[^a-z0-9\s]/g, '')
+      .split(' ')
+      .filter(word => word.length > 2)
+      .slice(0, 2);
+    
+    if (meaningfulWords.length > 0) {
+      return meaningfulWords.join('').charAt(0).toLowerCase() + meaningfulWords.join('').slice(1);
+    }
+    
+    return 'newFile';
+  }, []);
+
+  // FIXED: Determine appropriate file extension
+  const determineFileExtension = useCallback((task: Task): string => {
+    const combined = `${task.title} ${task.description}`.toLowerCase();
+    
+    if (combined.includes('component') || combined.includes('react') || combined.includes('jsx')) {
+      return '.jsx';
+    } else if (combined.includes('typescript') || combined.includes('tsx')) {
+      return '.ts';
+    } else if (combined.includes('style') || combined.includes('css')) {
+      return '.css';
+    } else if (combined.includes('test') || combined.includes('spec')) {
+      return '.test.js';
+    } else if (combined.includes('html')) {
+      return '.html';
+    } else if (combined.includes('json')) {
+      return '.json';
+    } else if (combined.includes('module') || combined.includes('class') || combined.includes('model')) {
+      return '.js';
+    }
+    
+    return '.js'; // Default
+  }, []);
+
+  // Get file template based on type
+  const getFileTemplate = useCallback((fileName: string, language: string): string => {
+    if (fileName.endsWith('.jsx') || fileName.endsWith('.tsx')) {
+      const componentName = fileName.replace(/\.(jsx|tsx)$/, '').replace(/[^a-zA-Z0-9]/g, '');
+      const capitalizedName = componentName.charAt(0).toUpperCase() + componentName.slice(1);
+      
+      return `import React from 'react';
+
+interface ${capitalizedName}Props {
+  // Define props here
+}
+
+export const ${capitalizedName}: React.FC<${capitalizedName}Props> = (props) => {
+  return (
+    <div>
+      {/* ${capitalizedName} component */}
+    </div>
+  );
+};
+
+export default ${capitalizedName};
+`;
+    } else if (fileName.endsWith('.ts')) {
+      const className = fileName.replace(/\.ts$/, '').replace(/[^a-zA-Z0-9]/g, '');
+      const capitalizedName = className.charAt(0).toUpperCase() + className.slice(1);
+      
+      return `// ${capitalizedName} class
+export class ${capitalizedName} {
+  // Class implementation
+}
+`;
+    } else if (fileName.endsWith('.css')) {
+      return `/* Styles for ${fileName.replace('.css', '')} */
+
+`;
+    } else {
+      return `// ${fileName}
+// Implementation goes here
+
+`;
+    }
+  }, []);
 
   // Propose edit
   const proposeEdit = useCallback((edit: Omit<CodeEdit, 'id' | 'timestamp'>) => {

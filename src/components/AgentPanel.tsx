@@ -6,7 +6,7 @@ interface AgentPanelProps {
   agents: AIAgent[];
   tasks: Task[];
   onCreateTask: (task: Omit<Task, 'id' | 'createdAt'>) => void;
-  onSimulateContribution: (agentId: string, taskDescription: string, taskId?: string) => void;
+  onSimulateContribution: (agentId: string, taskDescription: string, taskId?: string, explicitContext?: { sourceFilePath?: string; sourceContent?: string }) => void;
   isCollaborating: boolean;
   onOpenVersionControl?: (agentId: string) => void;
 }
@@ -230,7 +230,15 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
                       onClick={() => {
                         // FIXED: Always pass taskId to prevent duplicates
                         const taskDescription = task.title + (task.description ? ': ' + task.description : '');
-                        onSimulateContribution(task.assignedTo, taskDescription, task.id);
+                        // FIXED: Pass task metadata as explicit context for test generation
+                        if (task.metadata?.isTestGeneration) {
+                          onSimulateContribution(task.assignedTo, taskDescription, task.id, {
+                            sourceFilePath: task.metadata.sourceFilePath,
+                            sourceContent: task.metadata.sourceContent
+                          });
+                        } else {
+                          onSimulateContribution(task.assignedTo, taskDescription, task.id);
+                        }
                       }}
                       disabled={isCollaborating}
                       className="p-1 text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"

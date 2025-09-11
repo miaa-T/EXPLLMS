@@ -54,12 +54,19 @@ export async function extractTaskAssignment({ message, config }: { message: stri
   - Code structure, architecture, design patterns, MVC, file organization, project restructuring → "architect"
   - Testing, validation, error handling, quality → "tester"
   
+  For file creation tasks, extract meaningful file names:
+  - "login screen" → login.js or loginScreen.js
+  - "user profile component" → userProfile.jsx
+  - "counter model" → counterModel.js
+  - "authentication module" → auth.js
+  
   Respond ONLY in this JSON format:
-  { "assignedTo": "<agent_id>", "title": "<concise_task_title>", "description": "<detailed_task_description>" }
+  { "assignedTo": "<agent_id>", "title": "<concise_task_title>", "description": "<detailed_task_description>", "suggestedFileName": "<meaningful_file_name>" }
   
   Examples:
-  - "Create a login form" → { "assignedTo": "frontend-dev", "title": "Create Login Form", "description": "Implement a user login form with email and password fields, validation, and submit functionality" }
-  - "Add error handling" → { "assignedTo": "tester", "title": "Add Error Handling", "description": "Implement comprehensive error handling and validation throughout the application" }
+  - "Create a login form" → { "assignedTo": "frontend-dev", "title": "Create Login Form", "description": "Implement a user login form with email and password fields, validation, and submit functionality", "suggestedFileName": "loginForm.jsx" }
+  - "Add error handling" → { "assignedTo": "tester", "title": "Add Error Handling", "description": "Implement comprehensive error handling and validation throughout the application", "suggestedFileName": null }
+  - "I want a counter model" → { "assignedTo": "backend-dev", "title": "Create Counter Model", "description": "Create a counter model class with increment, decrement, and state management functionality", "suggestedFileName": "counterModel.js" }
   - "How are you?" → { "assignedTo": null }`;
   
   const res = await fetch('/api/chat', {

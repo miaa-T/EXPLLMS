@@ -144,6 +144,26 @@ function App() {
       });
 
       if (taskAnalysis && taskAnalysis.assignedTo) {
+        const needsFileCreation = content.toLowerCase().includes('create') || 
+                                content.toLowerCase().includes('new') ||
+                                content.toLowerCase().includes('add') ||
+                                content.toLowerCase().includes('build');
+
+        if (needsFileCreation && taskAnalysis.suggestedFileName) {
+          // Create file creation task first with suggested filename
+          await createTask({
+            title: `Create file: ${taskAnalysis.suggestedFileName}`,
+            description: `Create file ${taskAnalysis.suggestedFileName} for implementing ${taskAnalysis.title}`,
+            assignedTo: 'architect',
+            priority: 'high',
+            status: 'pending',
+            metadata: {
+              suggestedFileName: taskAnalysis.suggestedFileName,
+              isFileCreation: true
+            }
+          });
+        }
+
         // Create the main task
         await createTask({
           title: taskAnalysis.title,
@@ -153,25 +173,10 @@ function App() {
           status: 'pending',
         });
 
-        // Check if this requires file creation first
-        const needsFileCreation = content.toLowerCase().includes('create') || 
-                                content.toLowerCase().includes('new') ||
-                                content.toLowerCase().includes('add') ||
-                                content.toLowerCase().includes('build');
-
-        if (needsFileCreation) {
-          // Create file creation task first
-          await createTask({
-            title: `Create file for: ${taskAnalysis.title}`,
-            description: `Create the necessary file structure for implementing ${taskAnalysis.title}`,
-            assignedTo: 'architect',
-            priority: 'high',
-            status: 'pending',
-          });
-
+        if (needsFileCreation && taskAnalysis.suggestedFileName) {
           addMessage({
             agentId: 'orchestrator',
-            content: `I've created two tasks: 1) File creation (Architect) and 2) Implementation (${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}). The Architect will create the file structure first, then the assigned agent will implement the functionality.`,
+            content: `I've created two tasks: 1) Create file "${taskAnalysis.suggestedFileName}" (Architect) and 2) Implementation (${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}). Run the file creation task first, then the implementation task.`,
             type: 'task-assignment',
           });
         } else {
@@ -342,37 +347,44 @@ function App() {
           <TestPanel
             currentFile={activeFileId ? files.find(f => f.id === activeFileId)?.path : undefined}
             fileContent={activeFileId ? files.find(f => f.id === activeFileId)?.content : undefined}
-            onTriggerTesterAgent={(taskDescription) => {
+            onTriggerTesterAgent={(taskDescription, sourceFilePath, sourceContent) => {
+              debugLog('TestPanel triggered tester agent:', { taskDescription, sourceFilePath, hasContent: !!sourceContent });
+              
               // Create a task for the tester and auto-start it
-              createTask({
+              const taskWithContext = {
                 title: 'Generate Unit Tests',
                 description: taskDescription,
                 assignedTo: 'tester',
-                priority: 'high',
-                status: 'pending',
-              }, true); // Auto-start the task
-            }}
-            onTestGenerated={async (testCode, testFilePath) => {
-              // FIXED: Simplified test file creation
-              const currentFile = files.find(f => f.id === activeFileId);
-              if (!currentFile) {
-                toast.error('No file selected');
-                return;
-              }
-
-              const dirPath = currentFile.path.substring(0, currentFile.path.lastIndexOf('/'));
-              const fullPath = `${dirPath}/${testFilePath}`;
-              
-              const testFile = {
-                id: fullPath,
-                name: testFilePath,
-                path: fullPath,
-                content: testCode,
-                language: testFilePath.endsWith('.ts') || testFilePath.endsWith('.tsx') ? 'typescript' : 'javascript'
+                priority: 'high' as const,
+                status: 'pending' as const,
+                metadata: {
+                  sourceFilePath,
+                  sourceContent,
+                  isTestGeneration: true,
+                  targetFileName: sourceFilePath ? sourceFilePath.split('/').pop()?.replace(/\.(js|jsx|ts|tsx)$/, '.test.$1') : undefined
+                }
               };
               
-              await addFile(testFile);
-              setActiveFileId(fullPath);
+              debugLog('Creating test generation task with metadata:', taskWithContext);
+              
+              // FIXED: Create task first, then manually trigger with context
+              createTask(taskWithContext).then(() => {
+                // Find the created task and trigger it with explicit context
+                const createdTask = tasks.find(t => t.title === 'Generate Unit Tests' && t.status === 'pending');
+                if (createdTask) {
+                  debugLog('Manually triggering test generation with context:', {
+                    taskId: createdTask.id,
+                    sourceFilePath,
+                    hasSourceContent: !!sourceContent
+                  });
+                  
+                  // Call simulateAIContribution with explicit context
+                  simulateAIContribution('tester', taskDescription, createdTask.id, {
+                    sourceFilePath,
+                    sourceContent
+                  });
+                }
+              });
             }}
           />
           <div className="flex-1 min-h-0 max-h-96">

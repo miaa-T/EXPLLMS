@@ -6,7 +6,7 @@ interface TestPanelProps {
   currentFile?: string;
   fileContent?: string;
   onTestGenerated?: (testCode: string, testFilePath: string) => void;
-  onTriggerTesterAgent?: (taskDescription: string) => void;
+  onTriggerTesterAgent?: (taskDescription: string, sourceFilePath?: string, sourceContent?: string) => void;
 }
 
 export const TestPanel: React.FC<TestPanelProps> = ({
@@ -37,9 +37,9 @@ export const TestPanel: React.FC<TestPanelProps> = ({
       const emptyTestContent = `// Generating comprehensive unit tests for ${sourceFileName}...\n// Please wait while the Tester Agent creates the tests.\n`;
       onTestGenerated?.(emptyTestContent, testFileName);
       
-      // Step 2: Trigger the Tester Agent to generate and inject tests
-      const taskDescription = `Generate comprehensive unit tests for ${sourceFileName}. Analyze the code structure, create test cases for all functions, include edge cases and error handling scenarios.`;
-      onTriggerTesterAgent?.(taskDescription);
+      // Step 2: Trigger the Tester Agent with proper context
+      const taskDescription = `Generate comprehensive unit tests for ${sourceFileName}. Source file: ${currentFile}. Analyze the code structure, create test cases for all functions, include edge cases and error handling scenarios.`;
+      onTriggerTesterAgent?.(taskDescription, currentFile, fileContent);
       
       toast.success(`Test file created! Tester Agent is generating comprehensive tests...`);
       
