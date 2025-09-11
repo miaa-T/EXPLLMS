@@ -14,6 +14,14 @@ export const TestGenerator: React.FC<TestGeneratorProps> = ({
   onTestGenerated
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
+
+  const getTestFileName = (sourceFile: string) => {
+    return sourceFile.split('/').pop()?.replace(/\.(js|ts|tsx|jsx)$/, (_, ext) => {
+      const isTypeScript = ext === 'ts' || ext === 'tsx';
+      return `.test.${isTypeScript ? 'ts' : 'js'}`;
+    });
+  };
+
   const generateTests = async () => {
     if (!currentFile || !fileContent) {
       toast.error('No file is currently open for testing');
@@ -22,6 +30,16 @@ export const TestGenerator: React.FC<TestGeneratorProps> = ({
 
     setIsGenerating(true);
     try {
+      // Step 1: Create empty test file
+      const testFileName = getTestFileName(currentFile);
+      if (!testFileName) {
+        throw new Error('Could not determine test file name');
+      }
+
+      // Step 2: Create empty test file with placeholder
+      onTestGenerated?.('// Test file will be generated here...\n', testFileName);
+
+      // Step 3: Generate test content
       const response = await fetch('http://localhost:5001/api/tests/generate-tests', {
         method: 'POST',
         headers: {
@@ -39,12 +57,13 @@ export const TestGenerator: React.FC<TestGeneratorProps> = ({
         throw new Error(data.error || 'Failed to generate tests');
       }
 
-      if (!data.testCode || !data.testFilePath) {
-        throw new Error('Invalid test generation response');
+      if (!data.testCode) {
+        throw new Error('Invalid test generation response - no test code received');
       }
 
+      // Step 4: Update the test file with generated content
       toast.success('Tests generated successfully!');
-      onTestGenerated?.(data.testCode, data.testFilePath);
+      onTestGenerated?.(data.testCode, testFileName);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to generate tests';
       toast.error(errorMessage);

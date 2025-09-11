@@ -194,9 +194,6 @@ function App() {
     // TODO: Implement multi-file execution logic
   }, []);
 
-  const handleAddFile = async (file: { name: string; path: string; content: string; language: string }) => {
-    multiFileProject.addFile(file);
-  };
 
   // Handler for when commit is completed
   const handleCommitCompleted = () => {
@@ -452,52 +449,52 @@ function App() {
             currentFile={activeFileId ? files.find(f => f.id === activeFileId)?.path : undefined}
             fileContent={activeFileId ? files.find(f => f.id === activeFileId)?.content : undefined}
             onTestGenerated={async (testCode, testFilePath) => {
-              if (!testCode || !testFilePath) {
-                toast.error('Invalid test generation response');
-                return;
-              }
-              
               try {
-                // Add the test file to the project with the correct path
-                const currentFilePath = files.find(f => f.id === activeFileId)?.path;
-                if (!currentFilePath) {
-                  toast.error('Could not determine current file path');
+                // Get current file info
+                const currentFile = files.find(f => f.id === activeFileId);
+                if (!currentFile) {
+                  toast.error('Could not determine current file');
                   return;
                 }
                 
-                const dirPath = currentFilePath.substring(0, currentFilePath.lastIndexOf('/'));
+                // Create file path in the same directory as the source file
+                const dirPath = currentFile.path.substring(0, currentFile.path.lastIndexOf('/'));
                 const fullPath = `${dirPath}/${testFilePath}`;
                 
-                debugLog('Creating test file:', { fullPath, testCode });
-                const newFile = {
+                debugLog('Handling test file generation:', { fullPath, currentFile: currentFile.path });
+                
+                // Create empty test file first with placeholder content
+                const emptyFileData = {
+                  id: fullPath,
                   name: testFilePath,
                   path: fullPath,
-                  content: testCode,
-                  language: testFilePath.endsWith('.tsx') ? 'typescript' : 'javascript'
+                  content: '// Test file placeholder - tests being generated...\n',
+                  language: testFilePath.endsWith('.tsx') || testFilePath.endsWith('.ts') ? 'typescript' : 'javascript'
                 };
-
-                // Create the test file and wait for it to be fully processed
-                await handleAddFile(newFile);
                 
-                // Ensure the file tree is refreshed
-                await setFiles(currentFiles => {
-                  const fileExists = currentFiles.some(f => f.path === fullPath);
-                  if (!fileExists) {
-                    return [...currentFiles, { ...newFile, id: fullPath }];
-                  }
-                  return currentFiles;
-                });
-
-                // Set the new file as active
-                const newFileNode = files.find(f => f.path === fullPath);
-                if (newFileNode) {
-                  setActiveFileId(newFileNode.id);
+                try {
+                  // Create empty test file first
+                  await addFile(emptyFileData);
+                  debugLog('Empty test file created successfully');
+                  
+                  // Set as active file immediately
+                  setActiveFileId(fullPath);
+                  
+                  // Brief delay before updating with actual test content
+                  await new Promise(resolve => setTimeout(resolve, 500));
+                  
+                  // Update with actual test content
+                  await updateFileContent(fullPath, testCode);
+                  
+                  toast.success('Test file created and updated successfully');
+                } catch (fsError) {
+                  console.error('FileSystem error:', fsError);
+                  toast.error('Failed to create test file in filesystem');
                 }
-
-                toast.success('Test file created successfully');
+                
               } catch (error) {
-                console.error('Error creating test file:', error);
-                toast.error('Failed to create test file');
+                console.error('Error in test generation:', error);
+                toast.error('Failed to handle test generation');
               }
             }}
           />
