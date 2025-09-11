@@ -346,15 +346,38 @@ ${targetContent}
 \`\`\`
 
 Requirements:
-1. Use vitest testing framework
-2. Test all functions and edge cases
-3. Include proper imports
-4. Add meaningful test descriptions
-5. Cover error handling scenarios
-6. Include setup and teardown if needed
-7. Mock external dependencies appropriately
+1. Use vitest testing framework with describe/it blocks
+2. Generate 8-9 comprehensive test cases minimum
+3. Test ALL public functions, methods, and exported values
+4. Include edge cases: null, undefined, empty values, boundary conditions
+5. Test error handling scenarios and exception cases
+6. Include async/await testing if applicable
+7. Test React component props, state, and lifecycle if applicable
+8. Mock external dependencies and API calls appropriately
+9. Include performance and integration tests
+10. Test both positive and negative scenarios
 
-Respond with ONLY the complete test code that can be directly saved to a file:`;
+IMPORTANT: Create multiple test cases for each function/method:
+- Basic functionality test
+- Edge case test
+- Error handling test
+- Integration test (if applicable)
+
+Structure your tests like this:
+\`\`\`javascript
+describe('ModuleName', () => {
+  describe('functionName', () => {
+    it('should work with valid inputs', () => { /* test */ });
+    it('should handle edge cases', () => { /* test */ });
+    it('should throw errors for invalid inputs', () => { /* test */ });
+  });
+  
+  // Repeat for each function/method
+  // Add integration tests
+  // Add performance tests
+});
+\`\`\`
+Generate AT LEAST 8-9 distinct test cases. Respond with ONLY the complete test code:`;
 
     const response = await callAnthropic({
       messages: [{ sender: 'user', content: testPrompt }],

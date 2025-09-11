@@ -38,7 +38,18 @@ export const TestPanel: React.FC<TestPanelProps> = ({
       onTestGenerated?.(emptyTestContent, testFileName);
       
       // Step 2: Trigger the Tester Agent with proper context
-      const taskDescription = `Generate comprehensive unit tests for ${sourceFileName}. Source file: ${currentFile}. Analyze the code structure, create test cases for all functions, include edge cases and error handling scenarios.`;
+      const taskDescription = `Generate 8-9 comprehensive unit tests for ${sourceFileName}. 
+
+Requirements:
+- Create multiple test cases for each function/method
+- Include edge cases (null, undefined, empty values)
+- Test error handling and exception scenarios
+- Add integration and performance tests
+- Use describe/it blocks for organization
+- Test both positive and negative scenarios
+
+Source file: ${currentFile}
+Ensure you generate AT LEAST 8-9 distinct test cases with meaningful assertions.`;
       onTriggerTesterAgent?.(taskDescription, currentFile, fileContent);
       
       toast.success(`Test file created! Tester Agent is generating comprehensive tests...`);
