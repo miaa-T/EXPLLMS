@@ -52,6 +52,7 @@ export interface Task {
   todoList?: any;
   content?: string;
   blockedBy?: string;
+  metadata?: Record<string, any>;
 }
 
 export interface ProjectSnapshot {

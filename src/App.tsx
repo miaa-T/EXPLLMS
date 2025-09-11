@@ -1,25 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { Button } from './components/Button';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { GitHubRepoInitPanel } from './components/GitHubRepoInitPanel';
 import { useCollaboration } from './hooks/useCollaboration';
 import { getInitialCode } from './utils/initialCode';
-import { CodeEditor } from './components/CodeEditor';
 import { ChatInterface } from './components/ChatInterface';
 import { AgentPanel } from './components/AgentPanel';
 import { VersionControl } from './components/VersionControl';
 import { MultiFileEditor } from './components/MultiFileEditor';
 import { Code, MessageSquare, Users, GitBranch, TestTube } from 'lucide-react';
 import { CommitPushPanel } from './components/CommitPushPanel';
-import { useMultiFileProject } from './hooks/useMultiFileProject';
+
 import { ToastContainer } from 'react-toastify';
 import { TestPanel } from './components/TestPanel';
 import 'react-toastify/dist/ReactToastify.css';
-import { AgentCreationDemo } from './components/AgentCreationDemo';
 import TestExecutionPanel from './components/TestExecutionPanel';
-
-// Removed GitInitPanel and AgentBranchPanel
 import { extractTaskAssignment } from './utils/anthropic';
 
 // Debug logging utility
@@ -30,7 +25,8 @@ function debugLog(message: string, data?: any) {
 function App() {
   const [llmConfig, setLlmConfig] = useState<{ provider: string; apiKey: string } | null>(null);
   const [output, setOutput] = useState<string>('');
-  // Always call hooks in the same order
+  const [initializedFiles, setInitializedFiles] = useState(false);
+
   const {
     agents,
     files,
@@ -44,7 +40,6 @@ function App() {
     isCollaborating,
     addMessage,
     createTask,
-    proposeEdit,
     approveEdit,
     rejectEdit,
     commentOnEdit,
@@ -53,7 +48,6 @@ function App() {
     simulateAIContribution,
     updateFileContent,
     addFile,
-    loadFilesFromFS,
   } = useCollaboration();
 
   // Track if repo is ready, agent branch is ready, and git is ready
@@ -62,144 +56,45 @@ function App() {
   const [currentBranch, setCurrentBranch] = useState('main');
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [showTestPanel, setShowTestPanel] = useState(false);
-  const [initialCodeLoaded, setInitialCodeLoaded] = useState(false);
   const [repoName, setRepoName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [selectedAgentForVC, setSelectedAgentForVC] = useState<string | null>(null);
 
-  // Multi-file project management
-  const multiFileProject = useMultiFileProject();
-  const [useMultiFileMode] = useState(true); // Always use multi-file mode
-
+  // Initialize files on mount if no files exist
   useEffect(() => {
-    debugLog('App component mounted, checking for stored LLM config...');
-    const provider = localStorage.getItem('llmProvider');
-    const apiKey = localStorage.getItem('llmApiKey');
-    if (provider && apiKey) {
-      debugLog('Found stored LLM config:', { provider });
-      setLlmConfig({ provider, apiKey });
-    }
-  }, []);
-
-  // Load files from FS when repo is ready
-  useEffect(() => {
-    if (githubToken && repoOwner && !initialCodeLoaded && files.length === 0) {
-      debugLog('Repository ready, loading files from filesystem...');
-      
-      // First, ensure initial code is loaded into the editor state
-      debugLog('No files in state, loading initial code directly...');
-      const codeFiles = getInitialCode();
-      let newFiles: any[] = [];
-      Object.entries(codeFiles).forEach(([path, content]) => {
-        const fileName = path.split('/').pop() || path;
-        const fileId = path; // Use path as ID for consistency
-        const newFile = {
-          id: fileId,
-          name: fileName,
-          language: fileName.endsWith('.js') ? 'javascript' : fileName.endsWith('.md') ? 'markdown' : 'plaintext',
-          content,
-          path: `/repo/${path}`,
-        };
-        newFiles.push(newFile);
-      });
-      
-      // Add all files at once
-      newFiles.forEach(file => addFile(file));
-      
-      // Set active file after a short delay to ensure files are added
-      setTimeout(() => {
-        const appFile = newFiles.find(f => f.name === 'app.js');
-        if (appFile) {
-          setActiveFileId(appFile.id);
-          debugLog('Active file set to app.js:', appFile.id);
-        } else if (newFiles.length > 0) {
-          setActiveFileId(newFiles[0].id);
-          debugLog(`Active file set to ${newFiles[0].name}:`, newFiles[0].id);
+    const initializeFiles = async () => {
+      if (!initializedFiles && files.length === 0) {
+        debugLog('Initializing with starter files...');
+        const initialFiles = getInitialCode();
+        
+        for (const [path, content] of Object.entries(initialFiles)) {
+          debugLog(`Creating file: ${path}`);
+          const fileName = path.split('/').pop() || path;
+          await addFile({
+            name: fileName,
+            path: `/repo/${path}`,
+            content,
+            language: path.endsWith('.js') ? 'javascript' : path.endsWith('.md') ? 'markdown' : 'plaintext'
+          });
+          debugLog(`Created file: ${path}`);
         }
-      }, 200);
-      
-      setInitialCodeLoaded(true);
-    }
-  }, [githubToken, repoOwner, initialCodeLoaded, files.length, addFile, setActiveFileId]);
+        
+        debugLog('Files initialized:', initialFiles);
+        setInitializedFiles(true);
 
-  // Ensure active file is set when files are available but no active file is selected
-  useEffect(() => {
-    if (files.length > 0 && !activeFileId) {
-      debugLog('Files available but no active file set, setting default active file...');
-      const appFile = files.find(f => f.name === 'app.js');
-      if (appFile) {
-        setActiveFileId(appFile.id);
-        debugLog('Active file set to app.js:', appFile.id);
-      } else if (files.length > 0) {
-        setActiveFileId(files[0].id);
-        debugLog(`Active file set to ${files[0].name}:`, files[0].id);
+        // Set app.js as the active file after a short delay
+        setTimeout(() => {
+          const appPath = '/repo/app.js';
+          setActiveFileId(appPath);
+          debugLog('Set app.js as active file');
+        }, 100);
       }
-    }
-  }, [files, activeFileId, setActiveFileId]);
+    };
 
-  // Force load initial code if no files are present after component mount
-  useEffect(() => {
-    if (!initialCodeLoaded && files.length === 0 && !githubToken) {
-      debugLog('No files loaded and no GitHub setup, forcing initial code load...');
-      const codeFiles = getInitialCode();
-      Object.entries(codeFiles).forEach(([path, content]) => {
-        const fileName = path.split('/').pop() || path;
-        const fileId = path;
-        const newFile = {
-          id: fileId,
-          name: fileName,
-          language: fileName.endsWith('.js') ? 'javascript' : fileName.endsWith('.md') ? 'markdown' : 'plaintext',
-          content,
-          path: `/repo/${path}`,
-        };
-        addFile(newFile);
-      });
-      
-      setTimeout(() => {
-        const appFileId = 'app.js';
-        setActiveFileId(appFileId);
-        debugLog('Active file set to app.js after force load');
-      }, 100);
-      
-      setInitialCodeLoaded(true);
-    }
-  }, [files.length, initialCodeLoaded, githubToken, addFile, setActiveFileId]);
-
-  // Handler for when GitHubRepoInitPanel completes
-  const handleRepoReady = (repo: string, owner: string, token: string) => {
-    debugLog('Repository ready callback triggered', { repo, owner });
-    setRepoName(repo);
-    setRepoOwner(owner);
-    setGithubToken(token);
-    setCurrentBranch('Orchestrator'); // Set to Orchestrator branch instead of main
-    setRepoUrl(`https://github.com/${owner}/${repo}.git`);
-    
-    setShowCommitModal(true);
-  };
-
-  // Handler for closing commit modal without committing
-  const handleCloseCommitModal = () => {
-    debugLog('Closing commit modal without committing');
-    setShowCommitModal(false);
-  };
-
-  // Handle multi-file editor operations
-  const handleMultiFileContentChange = useCallback((fileId: string, content: string) => {
-    multiFileProject.updateFileContent(fileId, content);
-  }, [multiFileProject]);
-
-  const handleMultiFileRun = useCallback((fileId: string, content: string) => {
-    // For now, use the same run logic as the single-file editor
-    setOutput('Running multi-file code...');
-    // TODO: Implement multi-file execution logic
-  }, []);
-
-
-  // Handler for when commit is completed
-  const handleCommitCompleted = () => {
-    debugLog('Commit completed, keeping modal open for additional operations');
-    // Don't close the modal automatically - let user decide
-  };
+    initializeFiles().catch(err => {
+      console.error('Error initializing files:', err);
+    });
+  }, [files.length, initializedFiles, addFile, setActiveFileId]);
 
   // Handler for opening version control for a specific agent
   const handleOpenVersionControl = (agentId: string) => {
@@ -208,20 +103,21 @@ function App() {
     setShowCommitModal(true);
   };
 
-  // Handler for when GitInitPanel completes
-  // Removed agentBranchReady, gitReady, and repoName state
-  // Removed handleAgentBranchReady and handleGitInit
+  // Handler for commit completed
+  const handleCommitCompleted = () => {
+    debugLog('Commit completed, keeping modal open for additional operations');
+  };
 
-  if (!llmConfig) {
-    debugLog('No LLM config found, showing API key modal');
-    return <ApiKeyModal onSave={(provider, apiKey) => setLlmConfig({ provider, apiKey })} />;
-  }
-
-  // Always show main UI after repo is set up
-  if (!githubToken || !repoOwner) {
-    debugLog('No GitHub config found, showing repo init panel');
-    return <GitHubRepoInitPanel onReady={handleRepoReady} />;
-  }
+  // Handler for when GitHubRepoInitPanel completes
+  const handleRepoReady = (repo: string, owner: string, token: string) => {
+    debugLog('Repository ready callback triggered', { repo, owner });
+    setRepoName(repo);
+    setRepoOwner(owner);
+    setGithubToken(token);
+    setCurrentBranch('Orchestrator');
+    setRepoUrl(`https://github.com/${owner}/${repo}.git`);
+    setShowCommitModal(true);
+  };
 
   const handleSendMessage = async (content: string) => {
     console.log('[App] User message received:', content);
@@ -231,12 +127,11 @@ function App() {
       type: 'message',
     });
 
-    // Enhanced task assignment extraction with better error handling
     try {
       console.log('[App] Attempting task assignment extraction...');
       const config = {
-        apiKey: llmConfig.apiKey,
-        provider: llmConfig.provider,
+        apiKey: llmConfig?.apiKey || '',
+        provider: llmConfig?.provider || '',
       };
       
       console.log('[App] Config for task extraction:', { 
@@ -270,7 +165,7 @@ function App() {
           description: result.description || '',
           priority: 'medium',
           status: 'pending',
-        }, true); // Auto-start the task
+        }, true);
         
         console.log('[App] Task created successfully');
         addMessage({
@@ -280,13 +175,10 @@ function App() {
         });
         return;
       }
-      console.log('[App] No task assignment detected, proceeding with fallback');
     } catch (err) {
       console.log('[App] Task assignment extraction failed:', err);
-      // Continue with fallback orchestrator message
     }
 
-    // Fallback to previous orchestrator message logic
     setTimeout(() => {
       if (content.toLowerCase().includes('task') || 
           content.toLowerCase().includes('assign') || 
@@ -335,6 +227,17 @@ function App() {
     activeFileId, 
     activeFileName: activeFile?.name 
   });
+
+  if (!llmConfig) {
+    debugLog('No LLM config found, showing API key modal');
+    return <ApiKeyModal onSave={(provider, apiKey) => setLlmConfig({ provider, apiKey })} />;
+  }
+
+  // Always show main UI after repo is set up
+  if (!githubToken || !repoOwner) {
+    debugLog('No GitHub config found, showing repo init panel');
+    return <GitHubRepoInitPanel onReady={handleRepoReady} />;
+  }
 
   return (
     <div className="h-screen bg-gray-100 flex flex-col">
@@ -402,7 +305,6 @@ function App() {
             onActiveFileChange={setActiveFileId}
             onContentChange={updateFileContent}
             onAddFile={addFile}
-            onRunCode={handleMultiFileRun}
             edits={edits}
             agents={agents}
             onApproveEdit={approveEdit}
@@ -411,6 +313,7 @@ function App() {
             onPushEditToBranch={pushEditToBranch}
             output={output}
             setOutput={setOutput}
+            onRunCode={() => {}}
           />
           
           {/* Commit & Push Panel as Modal */}
@@ -461,8 +364,6 @@ function App() {
                 const dirPath = currentFile.path.substring(0, currentFile.path.lastIndexOf('/'));
                 const fullPath = `${dirPath}/${testFilePath}`;
                 
-                debugLog('Handling test file generation:', { fullPath, currentFile: currentFile.path });
-                
                 // Create empty test file first with placeholder content
                 const emptyFileData = {
                   id: fullPath,
@@ -472,6 +373,8 @@ function App() {
                   language: testFilePath.endsWith('.tsx') || testFilePath.endsWith('.ts') ? 'typescript' : 'javascript'
                 };
                 
+                debugLog('Creating/updating test file:', { fullPath, currentFile: currentFile.path });
+                
                 try {
                   // Create empty test file first
                   await addFile(emptyFileData);
@@ -480,13 +383,37 @@ function App() {
                   // Set as active file immediately
                   setActiveFileId(fullPath);
                   
-                  // Brief delay before updating with actual test content
-                  await new Promise(resolve => setTimeout(resolve, 500));
-                  
-                  // Update with actual test content
-                  await updateFileContent(fullPath, testCode);
-                  
-                  toast.success('Test file created and updated successfully');
+                  // Create task for tester agent
+                  const testerAgent = agents.find(a => a.id === 'tester');
+                  if (testerAgent) {
+                    debugLog('Creating task for tester agent');
+                    await createTask({
+                      assignedTo: 'tester',
+                      title: `Generate tests for ${currentFile.name}`,
+                      description: `Generate comprehensive unit tests for the file: ${currentFile.path}\n\nSource code:\n${currentFile.content}`,
+                      priority: 'high',
+                      status: 'pending',
+                      metadata: {
+                        testFilePath: fullPath,
+                        sourceFilePath: currentFile.path,
+                        sourceContent: currentFile.content
+                      }
+                    }, true); // Auto-start the task
+                    
+                    // Add message from orchestrator
+                    addMessage({
+                      agentId: 'orchestrator',
+                      content: `I've assigned the test generation task to the Tester agent. They will analyze the code and create comprehensive tests.`,
+                      type: 'task-assignment'
+                    });
+                    
+                    toast.success('Test generation task assigned to Tester agent');
+                  } else {
+                    // Fallback to direct test generation if tester agent not available
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    await updateFileContent(fullPath, testCode);
+                    toast.success('Test file created using default generator');
+                  }
                 } catch (fsError) {
                   console.error('FileSystem error:', fsError);
                   toast.error('Failed to create test file in filesystem');
