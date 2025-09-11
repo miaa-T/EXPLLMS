@@ -119,6 +119,7 @@ function App() {
     setShowCommitModal(true);
   };
 
+  // FIXED: Improved message handling without duplicate task creation
   const handleSendMessage = async (content: string) => {
     console.log('[App] User message received:', content);
     addMessage({
@@ -127,85 +128,75 @@ function App() {
       type: 'message',
     });
 
+    // Trigger Orchestrator to analyze and create tasks automatically
     try {
-      console.log('[App] Attempting task assignment extraction...');
-      const config = {
-        apiKey: llmConfig?.apiKey || '',
-        provider: llmConfig?.provider || '',
-      };
-      
-      console.log('[App] Config for task extraction:', { 
-        hasApiKey: !!config.apiKey, 
-        provider: config.provider 
+      // Show orchestrator thinking
+      addMessage({
+        agentId: 'orchestrator',
+        content: 'Analyzing your request and creating appropriate tasks...',
+        type: 'message',
       });
-      
-      const result = await extractTaskAssignment({ message: content, config });
-      console.log('[App] Task assignment extraction result:', result);
-      
-      if (result && result.assignedTo && result.title) {
-        console.log('[App] Task assignment extracted:', result);
-        
-        // Verify the agent exists
-        const targetAgent = agents.find(a => a.id === result.assignedTo);
-        if (!targetAgent) {
-          console.log('[App] Agent not found for ID:', result.assignedTo);
-          console.log('[App] Available agents:', agents.map(a => ({ id: a.id, name: a.name })));
-          addMessage({
-            agentId: 'orchestrator',
-            content: `Error: Could not find agent with ID "${result.assignedTo}". Available agents: ${agents.map(a => a.name).join(', ')}`,
-            type: 'message',
-          });
-          return;
-        }
-        
-        console.log('[App] Creating task for agent:', targetAgent.name);
+
+      // Use the existing extractTaskAssignment function to analyze the request
+      const taskAnalysis = await extractTaskAssignment({
+        message: content,
+        config: llmConfig
+      });
+
+      if (taskAnalysis && taskAnalysis.assignedTo) {
+        // Create the main task
         await createTask({
-          assignedTo: result.assignedTo,
-          title: result.title,
-          description: result.description || '',
+          title: taskAnalysis.title,
+          description: taskAnalysis.description,
+          assignedTo: taskAnalysis.assignedTo,
           priority: 'medium',
           status: 'pending',
-        }, true);
-        
-        console.log('[App] Task created successfully');
-        addMessage({
-          agentId: 'orchestrator',
-          content: `Task "${result.title}" assigned to ${targetAgent.name}.`,
-          type: 'task-assignment',
         });
-        return;
-      }
-    } catch (err) {
-      console.log('[App] Task assignment extraction failed:', err);
-    }
 
-    setTimeout(() => {
-      if (content.toLowerCase().includes('task') || 
-          content.toLowerCase().includes('assign') || 
-          content.toLowerCase().includes('create') || 
-          content.toLowerCase().includes('implement') || 
-          content.toLowerCase().includes('add') || 
-          content.toLowerCase().includes('build') || 
-          content.toLowerCase().includes('make')) {
-        addMessage({
-          agentId: 'orchestrator',
-          content: 'I understand you want to create something. The task assignment system may need configuration. Please check the browser console for details, or use the Agent Panel on the right to create specific tasks manually.',
-          type: 'message',
-        });
-      } else if (content.toLowerCase().includes('code') || content.toLowerCase().includes('implement')) {
-        addMessage({
-          agentId: 'orchestrator',
-          content: 'Great! I\'ll coordinate with the development team. You can request specific contributions by clicking the play button next to each agent.',
-          type: 'message',
-        });
+        // Check if this requires file creation first
+        const needsFileCreation = content.toLowerCase().includes('create') || 
+                                content.toLowerCase().includes('new') ||
+                                content.toLowerCase().includes('add') ||
+                                content.toLowerCase().includes('build');
+
+        if (needsFileCreation) {
+          // Create file creation task first
+          await createTask({
+            title: `Create file for: ${taskAnalysis.title}`,
+            description: `Create the necessary file structure for implementing ${taskAnalysis.title}`,
+            assignedTo: 'architect',
+            priority: 'high',
+            status: 'pending',
+          });
+
+          addMessage({
+            agentId: 'orchestrator',
+            content: `I've created two tasks: 1) File creation (Architect) and 2) Implementation (${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}). The Architect will create the file structure first, then the assigned agent will implement the functionality.`,
+            type: 'task-assignment',
+          });
+        } else {
+          addMessage({
+            agentId: 'orchestrator',
+            content: `Task created and assigned to ${agents.find(a => a.id === taskAnalysis.assignedTo)?.name}. Click the play button next to the task to start implementation.`,
+            type: 'task-assignment',
+          });
+        }
       } else {
+        // If no specific task was identified, provide helpful guidance
         addMessage({
           agentId: 'orchestrator',
-          content: 'I understand. I\'m here to help coordinate the development process. Try asking me to "create a login form" or "add error handling" and I\'ll assign it to the right team member. Check the browser console for debugging information.',
+          content: 'I can help you create tasks for the development team. Try requests like "create a login form", "add error handling", "improve the UI", or "generate tests for this file".',
           type: 'message',
         });
       }
-    }, 1000);
+    } catch (error) {
+      console.error('Error in orchestrator task analysis:', error);
+      addMessage({
+        agentId: 'orchestrator',
+        content: 'I encountered an issue analyzing your request. Please try rephrasing or create a task manually using the Agent Panel.',
+        type: 'message',
+      });
+    }
   };
 
   // Add a button to reconfigure API
@@ -347,104 +338,67 @@ function App() {
         </div>
 
         {/* Middle Panel - Tests and Chat */}
-        <div className="w-96 border-l border-gray-200 flex flex-col">
+        <div className="w-96 border-l border-gray-200 flex flex-col max-h-full">
           <TestPanel
             currentFile={activeFileId ? files.find(f => f.id === activeFileId)?.path : undefined}
             fileContent={activeFileId ? files.find(f => f.id === activeFileId)?.content : undefined}
+            onTriggerTesterAgent={(taskDescription) => {
+              // Create a task for the tester and auto-start it
+              createTask({
+                title: 'Generate Unit Tests',
+                description: taskDescription,
+                assignedTo: 'tester',
+                priority: 'high',
+                status: 'pending',
+              }, true); // Auto-start the task
+            }}
             onTestGenerated={async (testCode, testFilePath) => {
-              try {
-                // Get current file info
-                const currentFile = files.find(f => f.id === activeFileId);
-                if (!currentFile) {
-                  toast.error('Could not determine current file');
-                  return;
-                }
-                
-                // Create file path in the same directory as the source file
-                const dirPath = currentFile.path.substring(0, currentFile.path.lastIndexOf('/'));
-                const fullPath = `${dirPath}/${testFilePath}`;
-                
-                // Create empty test file first with placeholder content
-                const emptyFileData = {
-                  id: fullPath,
-                  name: testFilePath,
-                  path: fullPath,
-                  content: '// Test file placeholder - tests being generated...\n',
-                  language: testFilePath.endsWith('.tsx') || testFilePath.endsWith('.ts') ? 'typescript' : 'javascript'
-                };
-                
-                debugLog('Creating/updating test file:', { fullPath, currentFile: currentFile.path });
-                
-                try {
-                  // Create empty test file first
-                  await addFile(emptyFileData);
-                  debugLog('Empty test file created successfully');
-                  
-                  // Set as active file immediately
-                  setActiveFileId(fullPath);
-                  
-                  // Create task for tester agent
-                  const testerAgent = agents.find(a => a.id === 'tester');
-                  if (testerAgent) {
-                    debugLog('Creating task for tester agent');
-                    await createTask({
-                      assignedTo: 'tester',
-                      title: `Generate tests for ${currentFile.name}`,
-                      description: `Generate comprehensive unit tests for the file: ${currentFile.path}\n\nSource code:\n${currentFile.content}`,
-                      priority: 'high',
-                      status: 'pending',
-                      metadata: {
-                        testFilePath: fullPath,
-                        sourceFilePath: currentFile.path,
-                        sourceContent: currentFile.content
-                      }
-                    }, true); // Auto-start the task
-                    
-                    // Add message from orchestrator
-                    addMessage({
-                      agentId: 'orchestrator',
-                      content: `I've assigned the test generation task to the Tester agent. They will analyze the code and create comprehensive tests.`,
-                      type: 'task-assignment'
-                    });
-                    
-                    toast.success('Test generation task assigned to Tester agent');
-                  } else {
-                    // Fallback to direct test generation if tester agent not available
-                    await new Promise(resolve => setTimeout(resolve, 500));
-                    await updateFileContent(fullPath, testCode);
-                    toast.success('Test file created using default generator');
-                  }
-                } catch (fsError) {
-                  console.error('FileSystem error:', fsError);
-                  toast.error('Failed to create test file in filesystem');
-                }
-                
-              } catch (error) {
-                console.error('Error in test generation:', error);
-                toast.error('Failed to handle test generation');
+              // FIXED: Simplified test file creation
+              const currentFile = files.find(f => f.id === activeFileId);
+              if (!currentFile) {
+                toast.error('No file selected');
+                return;
               }
+
+              const dirPath = currentFile.path.substring(0, currentFile.path.lastIndexOf('/'));
+              const fullPath = `${dirPath}/${testFilePath}`;
+              
+              const testFile = {
+                id: fullPath,
+                name: testFilePath,
+                path: fullPath,
+                content: testCode,
+                language: testFilePath.endsWith('.ts') || testFilePath.endsWith('.tsx') ? 'typescript' : 'javascript'
+              };
+              
+              await addFile(testFile);
+              setActiveFileId(fullPath);
             }}
           />
-          <ChatInterface
-            messages={messages}
-            agents={agents}
-            edits={edits}
-            onSendMessage={handleSendMessage}
-            onApproveEdit={approveEdit}
-            onRejectEdit={rejectEdit}
-            isCollaborating={isCollaborating}
-          />
+          <div className="flex-1 min-h-0 max-h-96">
+            <ChatInterface
+              messages={messages}
+              agents={agents}
+              edits={edits}
+              onSendMessage={handleSendMessage}
+              onApproveEdit={approveEdit}
+              onRejectEdit={rejectEdit}
+              isCollaborating={isCollaborating}
+            />
+          </div>
         </div>
 
         {/* Right Panel - Agents */}
-        <AgentPanel
-          agents={agents}
-          tasks={tasks}
-          onCreateTask={createTask}
-          onSimulateContribution={simulateAIContribution}
-          isCollaborating={isCollaborating}
-          onOpenVersionControl={handleOpenVersionControl}
-        />
+        <div className="w-80">
+          <AgentPanel
+            agents={agents}
+            tasks={tasks}
+            onCreateTask={createTask}
+            onSimulateContribution={simulateAIContribution}
+            isCollaborating={isCollaborating}
+            onOpenVersionControl={handleOpenVersionControl}
+          />
+        </div>
       </div>
       <ToastContainer
         position="bottom-right"

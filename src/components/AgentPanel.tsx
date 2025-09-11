@@ -11,14 +11,14 @@ interface AgentPanelProps {
   onOpenVersionControl?: (agentId: string) => void;
 }
 
-export const AgentPanel = ({
+export const AgentPanel: React.FC<AgentPanelProps> = ({
   agents,
   tasks,
   onCreateTask,
   onSimulateContribution,
   isCollaborating,
   onOpenVersionControl,
-}: AgentPanelProps) => {
+}) => {
   const [showTaskForm, setShowTaskForm] = React.useState(false);
   const [taskForm, setTaskForm] = React.useState({
     title: '',
@@ -69,9 +69,9 @@ export const AgentPanel = ({
   };
 
   return (
-    <div className="bg-white border-l border-gray-200 w-80 flex flex-col">
+    <div className="bg-white border-l border-gray-200 w-80 flex flex-col h-full">
       {/* Header */}
-      <div className="p-4 border-b border-gray-200">
+      <div className="p-4 border-b border-gray-200 flex-shrink-0">
         <h3 className="text-lg font-semibold text-gray-900 mb-4">AI Agents</h3>
         
         {/* Agents List */}
@@ -123,7 +123,7 @@ export const AgentPanel = ({
       </div>
 
       {/* Tasks Section */}
-      <div className="flex-1 p-4 overflow-y-auto">
+      <div className="flex-1 p-4 overflow-y-auto min-h-0">
         <div className="flex items-center justify-between mb-4">
           <h4 className="font-medium text-gray-900">Active Tasks</h4>
           <button
@@ -216,7 +216,7 @@ export const AgentPanel = ({
                 </div>
                 
                 {task.description && (
-                  <p className="text-sm text-gray-600 mb-2">{task.description}</p>
+                  <p className="text-sm text-gray-600 mb-2 break-words">{task.description}</p>
                 )}
                 
                 <div className="flex items-center justify-between">
@@ -228,15 +228,9 @@ export const AgentPanel = ({
                   {task.status === 'pending' && (
                     <button
                       onClick={() => {
-                        // Special handling for file creation tasks
-                        if (task.title.toLowerCase().includes('create file')) {
-                          // For file creation, pass agentId, taskTitle, and taskId
-                          onSimulateContribution(task.assignedTo, task.title, task.id);
-                        } else {
-                          // For other tasks, pass agentId, taskDescription, and taskId
-                          const taskDescription = task.title + (task.description ? ': ' + task.description : '');
-                          onSimulateContribution(task.assignedTo, taskDescription, task.id);
-                        }
+                        // FIXED: Always pass taskId to prevent duplicates
+                        const taskDescription = task.title + (task.description ? ': ' + task.description : '');
+                        onSimulateContribution(task.assignedTo, taskDescription, task.id);
                       }}
                       disabled={isCollaborating}
                       className="p-1 text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
