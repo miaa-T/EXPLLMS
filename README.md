@@ -1,95 +1,32 @@
-# 🧩 Multi-Agent Collaborative Code Experimentation Platform
+# Multi-agent code workspace
 
-## Overview
+A browser workspace where LLM agents with software roles (orchestrator, frontend, backend, architect, tester) write code into a shared editor instead of pasting it into a chat. A human approves or rejects each edit. I built it in summer 2025, as a follow-up to [Research council](https://github.com/miaa-T/LLMsChat).
 
-This project integrates a collaborative code editing environment into the experimentation phase of an LM Chat platform. It enables structured, multi-role collaboration between AI agents (Frontend Developer, Backend Developer, Architect, Tester, Summary Agent) and human users, focusing on modular, testable, and traceable code contributions.
+## What it does
 
-## Features
+- **Shared editor.** A Monaco multi-file editor with a file explorer. Agents' proposals arrive as edits that you approve or reject, and each one is tagged with the role that wrote it.
+- **Version control in the browser.** isomorphic-git keeps a branch per agent, plus commit history, diffs and push to GitHub through Octokit.
+- **Test generation.** The tester agent writes Vitest tests for the current code. The server runs them and shows the results next to the code.
+- **Tasks.** The orchestrator breaks a request into tasks and assigns them to roles. You can also create tasks from the chat.
 
-### 1. Editor Integration
-- Browser-based editor (Monaco Editor or VS Code Web).
-- Real-time collaborative editing.
-- Multi-language support (initial focus: Python, JavaScript).
-- Syntax highlighting, auto-completion, linting.
-- File tab management for multi-file projects.
-- Optional split view for version comparison.
+## Stack
 
-### 2. Role-Based Editing
-- Code changes are color-coded or annotated per agent/role.
-- AI agent names can be tagged near code blocks (read-only).
-- Agents are guided/restricted in file modifications based on assigned tasks.
+React and TypeScript (Vite, Tailwind, Monaco), isomorphic-git and BrowserFS, Node and Express, Anthropic API, Vitest.
 
-### 3. Chat + Editor Synchronization
-- Chat and code editor appear side-by-side or in a toggle layout.
-- AI agent code proposals are injected directly into the editor.
-- Chat history logs context/reason for code changes and links to editor updates.
+## Running it
 
-### 4. Human Control Interface
-- Approve/reject suggested edits.
-- Assign tasks to roles via UI controls.
-- Pin/save file versions.
-- Switch between collaboration rounds/phases.
+```bash
+npm install && (cd server && npm install)
+node server/index.js     # API on :5001
+npm run dev              # client
+npm test                 # unit tests with coverage
+```
 
-### 5. Code Versioning / Snapshots
-- Automatic snapshots at major discussion rounds.
-- Rollback and diff view between versions.
-- Timestamped edits.
+Paste an Anthropic API key in the app when prompted.
 
-### 6. Benchmarking Integration
-- Benchmarking module can be plugged in or exported for test runs.
-- Results stored alongside code solutions.
-- Benchmark logic runs post-iteration.
+## Limitations
 
-## Technical Stack
+- The test runner shells out to `npx vitest`, so run it locally only.
+- It's a prototype. Agents can still propose code that conflicts across files, and the orchestration is prompt-based rather than planned.
 
-| Component      | Tech / Tool Suggestion           |
-| -------------- | ------------------------------- |
-| Code Editor    | Monaco Editor / VS Code Web      |
-| Backend        | Node.js, FastAPI, or Flask       |
-| Real-time Sync | Socket.IO, Yjs, or Firestore     |
-| Chat System    | Custom UI / OpenAI LLM backend   |
-| Storage        | Firebase, PostgreSQL, MongoDB    |
-| Auth           | Simple session-based system      |
-
-## Workflow
-
-1. **Orchestrator** assigns tasks to agents.
-2. **Agents** propose code, injected into the shared editor.
-3. **Human user** observes, comments, or redirects.
-4. **Final code** is tested/benchmarked.
-5. **Summary agent** documents contributions, trade-offs, and next steps.
-
-## API Endpoints
-
-- `/api/chat`: Handles all Anthropic and persona-based calls.
-- `/api/health`: Health check endpoint.
-- `/api/test/anthropic`: Anthropic API test endpoint.
-- GitHub integration for repo content retrieval.
-
-## Persona System Prompts
-
-- **Orchestrator**: Manages workflow, assigns tasks, and synchronizes agents.
-- **Frontend Developer**: Implements UI, layouts, and client-side logic.
-- **Backend Developer**: Builds server-side logic, APIs, and data handling.
-- **Architect**: Defines software structure, design patterns, and modularity.
-- **Tester**: Writes and validates tests, reviews code for edge cases.
-- **Summary Agent**: Documents contributions and summarizes code changes.
-
-## Objectives
-
-- Prevent messy code sharing via chat-only interactions.
-- Encourage modular, testable, and traceable code contributions.
-- Simulate realistic multi-role collaboration.
-- Support benchmarking and iteration.
-
-## Deliverables
-
-- Working prototype of chat+editor interface.
-- Role-based editing and annotation system.
-- API/plugin for benchmarking/test integration.
-- Basic authentication and access control.
-- Setup and deployment documentation.
-
----
-
-For more details, see `README.md` and review the backend logic in `server/index.
+The design notes are in [TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md).
